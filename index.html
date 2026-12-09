@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Гримуар мастеров</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: рабочий журнал мастеров — быстро вносить, сразу видеть, ночная готика игры
+   IDEA: гримуар ковена: страницы-вкладки, сургуч, свечные таймеры заклинаний
+   PICTURE: живые свечи активных заклинаний на первом экране, ниже — рабочие таблицы
+   COLOUR+TYPE: чернильная ночь в обеих темах, пергамент, кровавый сургуч, старое золото; Cormorant + Inter
+   LAYOUT: шапка со сводкой, ряд вкладок, рабочая область, досье персонажа сбоку */
+:root{color-scheme:dark;--bg:#120d11;--pn:#1d151a;--pn2:#271c22;--ink:#efe6d8;--mute:#a99a8f;--line:#3b2c33;--red:#c0313f;--gold:#cfa95e;--green:#6fae7d;--amber:#e09a3e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Cormorant Garamond",Georgia,serif;font-weight:700;margin:0;line-height:1.08;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.top{padding:18px max(4vw,16px) 12px;background:radial-gradient(120% 140% at 0% 0%,#3a1620 0%,transparent 55%),var(--bg);border-bottom:1px solid var(--line)}
+.top .row{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:end;justify-content:space-between}
+.top h1{font-size:clamp(30px,4vw,44px);color:var(--ink)}
+.top h1 span{color:var(--gold)}
+.sync{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
+.sync i{width:9px;height:9px;border-radius:50%;background:var(--amber);display:inline-block}
+.sync.ok i{background:var(--green)}.sync.bad i{background:var(--red)}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:12px}
+.kpi b{display:block;font:700 28px "Cormorant Garamond",serif;color:var(--gold);line-height:1}
+.kpi{font-size:13px;color:var(--mute)}
+</style>
+<header class="top">
+  <div class="row"><h1>Гримуар мастеров <span>· Осада</span></h1><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn s" id="mst" data-mst>Мастер</button><button class="btn s p" id="seedbtn" data-seed style="display:none">Загрузить персонажей и сочетания</button><div class="sync" id="sync"><i></i><span>Подключаюсь к базе…</span></div></div></div>
+  <div class="kpis" id="kpis"></div>
+</header>
+
+<style>
+.tabs{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:0 max(4vw,16px);display:flex;gap:4px;overflow-x:auto}
+.tabs a{flex:none;padding:12px 14px;color:var(--mute);text-decoration:none;border-bottom:2px solid transparent;font-weight:500;min-height:44px;display:flex;align-items:center}
+.tabs a[aria-current=page]{color:var(--ink);border-color:var(--red)}
+.wrap{padding:18px max(4vw,16px) 60px;max-width:1300px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.bar h2{font-size:28px;margin-right:auto}
+.in,select.in{height:42px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--pn);font-size:16px}
+textarea.in{height:auto;padding:10px 12px;min-height:70px;width:100%}
+.btn{min-height:42px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--pn2);cursor:pointer;font-weight:500}
+.btn.p{background:var(--red);border-color:var(--red);color:#fff}
+.btn.s{min-height:34px;padding:0 10px;font-size:13px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.muted{color:var(--mute)}
+.empty{padding:28px;border:1px dashed var(--line);border-radius:12px;color:var(--mute);text-align:center}
+</style>
+<nav class="tabs" id="tabs" aria-label="Разделы">
+  <a href="#grid">Сетка ролей</a><a href="#spells">Заклинания</a><a href="#potions">Зелья</a><a href="#artifacts">Артефакты и руны</a><a href="#combos">Сочетания зелий</a><a href="#check">Проверка</a><a href="#imprints">Отпечатки и фамильяры</a><a href="#players">Игроки</a>
+</nav>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:12.5px;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:hover td{background:#ffffff06}
+.who{background:none;border:0;padding:0;cursor:pointer;color:var(--ink);text-decoration:underline dotted var(--mute);text-underline-offset:3px;text-align:left}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--pn2);white-space:nowrap}
+.t-ok{color:var(--green)}.t-warn{color:var(--amber)}.t-end{color:var(--red)}.t-off{color:var(--mute)}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.gc{padding:12px}.gc.on{border-color:#6b3a44}.gl{margin-top:8px;font-size:14px;display:grid;gap:4px}.gl .cat{display:block}
+.ckl{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}.ck summary{cursor:pointer;list-style:none}.ck h3{font-size:22px;margin:2px 0 4px}.ck p{margin:8px 0 0;font-size:14px}.myst{display:block;width:100%;max-width:420px;margin:10px auto 0;border-radius:10px;background:#fff}.cnd{float:right;width:112px;height:112px;object-fit:contain;background:#fff;border-radius:10px;margin:0 0 6px 10px}.syms{display:grid;gap:8px;margin-top:8px}.sym{display:flex;gap:6px;align-items:center;font-size:13.5px}.sym img{width:48px;height:48px;object-fit:contain;background:#fff;border-radius:50%;flex:none}.warn{font-size:13px;color:#f3c58a;background:#3a2414;border-radius:8px;padding:8px 10px}.warn:empty{display:none}.res{margin-top:6px;color:var(--gold);font-weight:500}
+.cat{font-size:12px;color:var(--gold)}.hint{font-size:13px;color:var(--mute);background:var(--pn2);border-radius:8px;padding:8px 10px}.mx{overflow-x:auto}.mx table{min-width:720px}.mx td,.mx th{font-size:12.5px;min-width:110px}.mx th{color:var(--gold)}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.candles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-bottom:20px}
+.cand{background:var(--pn);border:1px solid var(--line);border-radius:12px;padding:12px 14px;position:relative;overflow:hidden}
+.cand h3{font-size:21px}
+.cand .m{font-size:13px;color:var(--mute)}
+.cand .left{font:700 24px "Cormorant Garamond",serif;margin-top:6px}
+.cand .wax{position:absolute;left:0;bottom:0;height:4px;background:var(--gold)}
+.cand.warn .wax{background:var(--amber)}.cand.end{border-color:var(--red)}.cand.end .wax{background:var(--red)}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.card{background:var(--pn);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h3{font-size:22px;margin-bottom:8px}
+.rank{display:grid;gap:6px}
+.rank div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.rank .b{height:6px;border-radius:3px;background:var(--gold);grid-column:1/-1}
+@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<main class="wrap" id="view"><div class="empty">Открываю гримуар…</div></main>
+
+<style>
+.dlg{position:fixed;inset:0;background:#000a;z-index:50;display:none;align-items:flex-start;justify-content:center;padding:5vh 12px;overflow:auto}
+.dlg.on{display:flex}
+.dlg form,.dlg .sheet{background:var(--pn);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(560px,100%);display:grid;gap:12px}
+.dlg label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.dlg .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.dlg h2{font-size:28px}
+.dossier dl{display:grid;grid-template-columns:9em minmax(0,1fr);gap:4px 10px;margin:0}
+.dossier dt{color:var(--mute)}.dossier dd{margin:0}
+.dossier ul{margin:4px 0 0;padding-left:18px}
+</style>
+<div class="dlg" id="dlg" role="dialog" aria-modal="true"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HOUSES=['Твардовски','Эрдванс','Тенебра','Бэрбет-Блэкиш','Лансере','Лесные','Жрица и помощники','Академия','Такияши','Безродные','Гости','Прочие'];
+
+/* ===== Каталоги — дословно по документам «Заклятия для регов (новые)», «Наработки по моделям», «Зельеварение», «Мастерские правила по артефакторике» ===== */
+// [категория, название, сложность, длительность в мин (-1 разовое, 0 до снятия), эффект, контрзаклятие, можно отложить]
+const SP=[
+['Заклятия','Проверка потенциала',1,-1,'Показывает наличие и силу маг. потока','',0],
+['Заклятия','Затмение разума',1,720,'Слабоумие (цель говорит антонимами)','Луч света',1],
+['Заклятия','Глубинная тьма',1,720,'Глубокое безразличие','Рассвет Чувств',1],
+['Заклятия','Взгляд Деймоса',1,720,'Ужас на что-то конкретное (спросить, нельзя глобально)','Пелена спокойствия',1],
+['Заклятия','Игра Суккуба',1,720,'Похоть к кому-то по признаку (нельзя к конкретному человеку)','Изгнание суккуба',1],
+['Заклятия','Магические оковы',1,720,'Запрет делать мешочки','Разрушение оков',1],
+['Заклятия','Ясный взор',2,-1,'Скрининг на последнее заклятие жертвы','',0],
+['Заклятия','Духовный магнит',2,-1,'Внушение (конкретная мысль)','Защита разума',0],
+['Заклятия','Щит Астральной Непроницаемости',2,720,'Магический щит от безразличия, слабоумия, ужаса, внушения, похоти','Триумф магии',0],
+['Заклятия','Заклинание жребия',2,720,'Жертва становится целью случайного проклятия 1-го уровня каждый час','Печать свободы',0],
+['Заклятия','Заклинание неудачи',2,0,'Следующее заклинание игрока не сработает (действует до срабатывания)','',1],
+['Заклятия','Заклинание интоксикации',2,720,'Жертва не может пить зелья','Исцеляющий Поток',1],
+['Заклятия','Древо рода',2,-1,'Определение отца ребёнка (нужна кровь отца и ребёнка или беременной)','',0],
+['Заклятия','Заклинание чистоты',2,-1,'Очищение от эффектов зелий','',1],
+['Заклятия','Воля хаоса',3,0,'Магия начинает работать случайным образом, до снятия проклятия','Возвращение Порядка',0],
+['Заклятия','Слово Истины',3,-1,'Заклинание правды, три односложных вопроса','',1],
+['Заклятия','Защита Персея',3,720,'Зеркало','Тысяча осколков',0],
+['Заклятия','Быстрое угасание',3,240,'Смертельное проклятие: цель умрёт через 4 часа','Огонь жизни',1],
+['Заклятия','Оберег от рока',3,720,'Щит от Заклинания жребия и Воли хаоса','Зов рока',0],
+['Заклятия','Заклинание вора',3,720,'Похищение ребёнка из чрева матери в магический сосуд; затем нужна мать, которая его выносит','',0],
+['Заклятия','Колыбель Неуязвимости',3,240,'Защита от похищения ребёнка и от определения отцовства','Разрушение колыбели',0],
+['Ритуалы','Нити Судьбы',3,-1,'Обнаружение кровной связи','',0],
+['Ритуалы','Сердечный Щит',3,180,'Позволяет принять заклятие за партнёра (только на улице)','',0],
+['Ритуалы','Несмываемый след',3,-1,'Считывание магического отпечатка, на крови жертвы (только на улице)','',0],
+['Ритуалы','Тьма Бездвижности',4,20,'Полный паралич','',0],
+['Ритуалы','Вечный Путь',4,1440,'Полная физическая неуязвимость (только на улице)','',0],
+['Ритуалы','Шепот Родословной',4,-1,'Позволяет узнать имя жертвы, на крови жертвы (только на улице)','',0],
+['Контрзаклятия','Луч света',1,-1,'Снятие слабоумия — от Затмения разума','',0],
+['Контрзаклятия','Рассвет Чувств',1,-1,'Снятие безразличия — от Глубинной тьмы','',0],
+['Контрзаклятия','Пелена спокойствия',1,-1,'Снятие ужаса — от Взгляда Деймоса','',0],
+['Контрзаклятия','Изгнание суккуба',1,-1,'Снятие похоти — от Игры Суккуба','',0],
+['Контрзаклятия','Разрушение оков',1,-1,'Снятие запрета делать ведьмины мешочки — от Магических оков','',0],
+['Контрзаклятия','Защита разума',2,-1,'Снятие внушения — от Духовного магнита','',0],
+['Контрзаклятия','Триумф магии',2,-1,'Разрушение щита разума — от Щита Астральной Непроницаемости','',1],
+['Контрзаклятия','Печать свободы',2,-1,'Снятие ежечасного проклятия — от Заклинания жребия','',0],
+['Контрзаклятия','Исцеляющий Поток',2,-1,'Снятие аллергии на зелья — от Заклинания интоксикации','',0],
+['Контрзаклятия','Возвращение Порядка',3,-1,'Снятие случайной магии — от Воли хаоса','',0],
+['Контрзаклятия','Тысяча осколков',3,-1,'Разрушение щита зеркала — от Защиты Персея','',1],
+['Контрзаклятия','Огонь жизни',3,-1,'Снятие смертельного проклятия — от Быстрого угасания','',1],
+['Контрзаклятия','Зов рока',3,-1,'Разрушение щита от рандома — от Оберега от рока','',0],
+['Контрзаклятия','Разрушение колыбели',3,-1,'Разрушение щита от похищения ребёнка — от Колыбели Неуязвимости','',0],
+['Ведьмины мешочки','Слепота',0,null,'Ведьмин мешочек','',0],
+['Ведьмины мешочки','Немота',0,null,'Ведьмин мешочек','',0],
+['Ведьмины мешочки','Смех',0,null,'Ведьмин мешочек','',0],
+['Ведьмины мешочки','Частичный паралич',0,null,'Ведьмин мешочек','',0]
+].map(([cat,name,lvl,dur,eff,counter,def])=>({cat,name,lvl,dur,eff,counter,def}));
+const SPB=Object.fromEntries(SP.map(s=>[s.name,s]));
+const COUNTERS={};SP.forEach(s=>{if(s.counter)COUNTERS[s.counter]=s.name});
+
+// Зелья: [№, название, символ, цвет, эффект, длительность мин (0 — не указано)]
+const PO=[
+[1,'Сапфировое зелье','четырехлистник','Голубой','Ничто не может затуманить твой взор или обмануть его (защита от Покрова теней на 30 минут)',30],
+[2,'Изумрудное зелье','веточка','Зеленый','Стойкость — на тебя не могут воздействовать артефактами другие (30 мин)',30],
+[3,'Аметистовое зелье','лебедь','Фиолетовый','Ни слова истины — ничто не может заставить тебя сказать правду (30 мин)',30],
+[4,'Янтарное зелье','кленовый лист','Оранжевый','Ничто не заставит тебя молчать (защита от немоты на 30 мин)',30],
+[5,'Гиацинтовое зелье','корона','Коричневый','Сокрытый отпечаток (твой отпечаток не может увидеть никто ни в какой ситуации, 30 мин)',30],
+[6,'Морганитовое зелье','луна','Розовый','Самоконтроль (ни один другой эффект в игре не может принудить тебя к интимной близости)',0],
+[7,'Авантюриновое зелье','елка','Чёрный с блестками','Можно сделать один артефакт',0],
+[8,'Цитриновое зелье','звезда','Жёлтый','Защита от Ужаса',0]
+].map(([n,name,sym,color,eff,dur])=>({n,name,sym,color,eff,dur}));
+const POB=Object.fromEntries(PO.map(p=>[p.n,p]));
+const pname=n=>POB[n]?`${n} ${POB[n].name} (${POB[n].sym})`:String(n||'—');
+
+// Артефакты
+const RUNES=['Руна 1 · Физ защита','Руна 2 · Маг защита','Руна 3 · Физ воздействие','Руна 4 · Маг воздействие','Руна 5 · Истина'];
+const BEADS=['Красный (корнеол) — Эмоции','Чёрный (оникс) — Страх','Желтый (золотой топаз) — Истина','Синий/голубой (кианит) — Вдохновение','Зелёный (нефрит) — Жизнь','Розовый/фиолетовый (кунцит) — магия'];
+const PLANTS=[['Вероника Колосистая',360],['Качим',180],['Английская лаванда',360],['Дендробиум первоцветный',720],['Астра вересковая белая',720],['Психотрия маргината',540],['Лиана брусничника',540],['Пучколист сетчатый',1200]];
+const ART=[
+['Амулет Гармонии — от воздействия на эмоции (Взгляд Деймоса, Глубинная тьма)','Амулет разума — Защита от Затмения разума','Амулет Эроса — игрок не может отказать тебе в физической близости','Амулет злости — поделись тем, что злит тебя. Ты не можешь лгать, но отвечать можно завуалированно','Амулет импульсивного желания — сделай то, чего хочешь прямо сейчас'],
+['Печать жизни — Защита от смертельного проклятья (Быстрое угасание)','Амулет бесстрашия — Защита от Взгляда Деймоса','Амулет сожаления — поделись тем, о чём сожалеешь. Ты не можешь лгать, но отвечать можно завуалированно','Амулет паники — потребность использовать ближайшее зелье/заклинание/амулет','Амулет страха — поделись тем, что пугает тебя. Ты не можешь лгать, но отвечать можно завуалированно'],
+['Амулет лжи — следующие ТРИ предложения твоего собеседника НЕ должны быть правдой','Амулет скрытности — никто не может увидеть твой магический отпечаток, пока на тебе этот артефакт','Искра сочувствия — поделись своей проблемой, искренне выговорись. Ты не можешь лгать, но отвечать можно завуалированно','Эхо творения — расскажи о последнем сотворённом заклинании/зелье/артефакте','Благословение Духов — дух честно ответит на один твой вопрос (у какого духа делается артефакт, такое благословение и даём)'],
+['Отсроченный рок — откладывает начало действия одного ведьминого мешочка на 10 минут','Талисман Магического Барьера — возможность скастовать Щит Астральной непроницаемости независимо от уровня','Талисман Жизненной Силы — защита на дуэли (+1 жизнь)','Зеркальная копия — +1 круг познания к заклинанию','Голос Героя — поделись своим главным достижением. Ты не можешь лгать, но отвечать можно завуалированно'],
+['Сердце Феникса — возможность использовать Огонь жизни независимо от своего уровня','Эссенция усиления — Защита от Заклинания интоксикации','Мгновенное обучение — выучи 1 новый язык','Взаимная искренность — если кто-то смотрит фрагмент твоего отпечатка, ты можешь посмотреть часть отпечатка смотрящего','Амулет страсти — поделись тем, что разжигает страсть в тебе. Ты не можешь лгать, но отвечать можно завуалированно'],
+['Амулет сердца — защита от Заклинания вора','Амулет угасания похоти — отнимает здесь и сейчас желание у другого игрока к физической близости (нейтрализует амулет Эроса)','Амулет Откровения — поделись одной своей тайной. Ты не можешь лгать, но можешь ответить завуалированно','Амулет Угасания — игрок получает −1 круг познания к следующему заклинанию','Знак силы — позволяет посмотреть фрагмент магического отпечатка (Качим жёлтый — руна, фиол. — фамильяр, белый — созвездие, остальные — случайный)']
+];
+const BEADNOTE={0:'Для амулета на 12 часов можно использовать только Дендробиум первоцветный.',4:'Для амулета на 12 часов можно использовать только Астра вересковая белая.'};
+
+// Материалы для проверки — по документу «Заклятия для регов (новые)». [формула, ингредиенты, порядок, итог, примечание]
+const CHK={
+'Проверка потенциала':['In aere vis, in terra pulsus, [Имя], vide horum vim! Flumen magicum luxque candida aperti tibi certe sunt!','вода; марганцовка (Locustae pedes); уксус (Belladonnae tinctura); перекись водорода (Lupi saliva)','В треть большого стакана воды добавить лопаточку марганцовки, размешать. Добавить 10 мл уксуса, размешать. Добавить 5 мл перекиси и перемешать.','Жидкость обесцвечивается',''],
+'Затмение разума':['Quo modo flamma candelae hujus tabuit, ut mens [Имени] evanescat vageturque in tenebris.','сода (Fera feniculi pollen); уксус (Belladonnae tinctura); свеча','Зажечь 3 тонкие свечи. В высокой пробирке к 10 мл уксуса добавить 1 шт. соды. Аккуратно наклонить пробирку над свечами, чтобы как бы вытек воздух.','Свечи гаснут — все свечи нужно потушить за раз',''],
+'Глубинная тьма':['Ut [Имя] flammam cordis perdat, ut affectio ad orbem in anima ejus vertātur in cinerem. Ut apathia frigida animam ejus tegat sicut calīgo hiberna.','уксус (Belladonnae tinctura); вода (Aqua); черный краситель (Quercus cortex); жидкое мыло (Cochleae mucus); сода (Fera feniculi pollen)','В 50 мл воды добавить краситель, перемешать. Добавить 4 пипетки жидкого мыла, перемешать. Добавить 20 мл уксуса. Добавить 1 шт. соды.','Выделяется цветная мыльная пена',''],
+'Взгляд Деймоса':['Ut Deimos [на Имя] spectat terrorque eum consūmat sanguisque ejus gelascat corque ejus timōre sistātur.','вода (Aqua); крахмал (Ossis pulvis); кандурин белый (Pulvis siderum); йод (Vespertilio iecoris)','В 50 мл воды добавить 1 флакон крахмала, добавить кандурин жемчужно-белый, размешать. Добавить 2 капли йода.','Раствор из белого становится тёмно-фиолетовым',''],
+'Игра Суккуба':['[Имя] suavitasque ejus in poculo appārant. Sapor dulcis, qui sicut lux allicit, succūbum in haustu omni velat. Sitis in corde [Имени] suscitētur cum [что-то] vidēbit.','вода (Aqua); каркадэ (Hibiscus nocturnus); сода (Fera feniculi pollen)','В стакан 30 мл каркадэ, добавить треть большого стакана воды, добавить 5 г соды.','Жидкость из красной станет тёмной',''],
+'Магические оковы':['Verbum malum per umbras volet in fini sine refugio torpatque. Tibi, [Имя], umbram prohibeo, ne consecratiōnes hic sint.','вода (Aqua); масло (Essentia solis); синий краситель (Squamae draconis); желтый краситель (Taraxaci semina); шипучка (Cor manticorae)','В стакан 50 мл воды, добавить синий и желтый краситель, перемешать. Добавить 100 мл масла. Разломать и добавить шипучку.','Лава-лампа',''],
+'Ясный взор':['Cum in umbra carmina [Имени] sint, lux veritātis fulgat sicut stella. Qui manu [Имя] tetigit, statim appārat nomenque ejus in tenebris inveniātur.','вода (Aqua); йод (Vespertilionis iecur); белизна (Araneae venenum)','В треть большого стакана воды добавить 2 капли йода, перемешать. Добавить 2 чайные ложки белизны.','Жидкость обесцвечивается',''],
+'Духовный магнит':['[Имя], audi me. Fiat ratio mea ratio tua. Noli voci meae resistere, sed accipi ut suam.','вода (Aqua); каркадэ (Hibiscus nocturnus); нашатырь (Serpentis venenum)','В стакан 30 мл каркадэ (весь флакон) в половину стакана воды. Добавить 1 каплю нашатырного спирта и перемешать.','Жидкость из красной станет тёмно-зелёной',''],
+'Щит Астральной Непроницаемости':['Susurrat ventus, copiae ad defendendum oriuntur. Luce ut scuto velātus [Имя] stat. Nulla carmina scutum astrāle penetrāre possunt, ut [Имя] ibi secūro vivat.','вода (Aqua); нашатырь (Serpentis venenum); зеленка (Mucor arboreus)','В треть большого стакана воды добавить 2 капли зеленки, перемешать. Добавить 2 чайные ложки нашатырного спирта, помешивать.','Жидкость обесцвечивается',''],
+'Заклинание жребия':['Fati umbra quae in aere est nunc in [Имя] cadit. Ut fortuna adversa resque malae gestae eum sequantur.','кобальт CoCl2 (Crystalla essentiae carbunculei); вода (Aqua); нашатырь (Serpentis venenum)','Стакан на 3/4 с водой, добавить кобальт 1 УМФ, перемешать до растворения. Капать из пипетки нашатырь по каплям.','На поверхности образуются «облачка» морского цвета','Если сразу вылить всю пипетку — «облачко» слишком большое и тонет: заклинание провалилось'],
+'Заклинание неудачи':['Ut magia, quae in corde [Имени] vivit, modo mala ei affērat, carmenque ab eo factum cinere diffūgat.','щелочь (Margaritae flammiferae); кобальт (Crystalla essentiae carbunculei); перекись 3% (Lupili saliva II); вода','В первой рюмке кобальт в УМФ и 4/5 воды. Во второй рюмке NaOH (1/2 УМФ) и 1/2 воды. В первую добавить 10 капель перекиси 3%. Затем вторым раствором капать в первый пипеткой.','Образуется насыщенно-чёрный осадок, который всплывает',''],
+'Заклинание интоксикации':['Ut [Имя] sitis vexet, ne medicamina eum adjūvent. Nullus haustus intret nullusque exeat, modo sitis angorque [Имя] capiant.','ПВА (Succus arboreus); зеленка (Mucor arboreus)','На тарелке разлить ПВА, на него пипеткой добавить капли зеленки.','—',''],
+'Древо рода':['Ut nomen [Имени] cum omne vi verbōrum resonet paternitasque in corde surgat veritasque qualibet sit.','уксус (Belladonna tincturam); вода (Aqua); желтый (Taraxaci semina) и синий (Squamae draconis) красители; жидкое мыло (Cochleae mucus); сода (Fera feniculi pollen)','В 50 мл воды добавить краситель, перемешать. Добавить 4 пипетки жидкого мыла, перемешать. Добавить 20 мл уксуса. Добавить 1 шт. соды.','Выделяется цветная мыльная пена','Нужна кровь отца и ребёнка или беременной'],
+'Заклинание чистоты':['Medicaminum vis quae in tibi occultat evanescat sicut nebula luce diurna. Sit anima carminibus medicaminibusque libera. [Имя], purus es!','йодид калия (Crystalla gemmae lunaris); ацетат свинца (Baccae niveae); вода (Aqua)','1/3 УМФ йодида калия + 1/2 рюмки воды. 1/2 стакана воды + 1/2 УМФ ацетата свинца. Первый раствор капать в большой стакан постепенно.','Светло-мутная жидкость становится жёлтой и на глазах выцветает в белый','Если добавить всю рюмку первого раствора — белым перестанет становиться и останется жёлтым'],
+'Воля хаоса':['[Имя], in igne fortūnae sta, carmen in ventem aleārum jace! Ut magia tua capti in nebulis errent, ut secrēta paradōxa fatōrum fiant.','медный купорос (Faex subterranea); щелочь (Margaritae flammiferae); вода (Aqua)','1/2 стакана воды + полный УМФ медного купороса. 1/2 рюмки воды + УМФ щелочи. Капать содержимое рюмки пипетками в стакан, пока дно не закроет синий осадок.','Желеобразный ярко-синий осадок, как море в стакане',''],
+'Слово Истины':['Lumine veritātis verba impleo. Falsa ne abscondat sicut umbra Lunae. [Имя] quod in praecipibus absconditus dic. Veritasque sicut musica sonet.','белизна (Araneae venenum); зеленка (Mucor arboreus); вода (Aqua)','В треть большого стакана воды добавить 2 капли зеленки, перемешать. Добавить 2 чайные ложки белизны.','Жидкость обесцвечивается',''],
+'Защита Персея':['Sicut lucem in vitro malum quod [Имя] incidet vidēmus. Ut ictus omnis ad auctōrem redeat carmenque meum speculo veritātis forte sit.','перекись водорода (Lupi saliva); вода (Aqua); йод (Vespertilionis iecur); сода (Fera feniculi pollen)','В треть большого стакана воды добавить 3 капли йода, перемешать. Добавить 1 чайную ложку перекиси, перемешать. Добавить 1 шт. соды.','Жидкость становится белой',''],
+'Быстрое угасание':['Cum tenebrae comprimuntur, vita [Имени] exit in umbras. Sicut ventus qui somnia aufert, sicut captivitas incognita, mors venit. Consecratio firmātur exitumque abest.','марганцовка (Locustae pedes); перекись водорода (Lupi saliva); вода (Aqua); жидкое мыло (Cochleae mucus)','В большой стакан на тарелке налить 20 мл воды и добавить пол-лопаточки марганцовки, перемешать. Добавить 4 пипетки жидкого мыла, перемешать. Добавить 4 чайные ложки перекиси.','Огромное количество мыльной пены',''],
+'Оберег от рока':['Ut fatum malum [Имя] circumēat. Vis mea a rebus malis sicut scutum vitam tuam defendat. Luxque fortūnae animam tuam in saecla absolvat.','щелочь (Margaritae flammiferae); кобальт (Crystalla essentiae carbunculei); перекись 3% (Lupili saliva II); вода','В тарелке кобальт в УМФ и 4/5 воды. В рюмке NaOH (1/2 УМФ) и 1/2 воды. В тарелку 10 капель перекиси 3%. Вторым раствором капать в первый пипеткой, рисуя пятиконечную звезду.','Насыщенно-чёрный осадок, который всплывает',''],
+'Заклинание вора':['Tenebrae, concrescite! Ut [Имя] captivum nobis sit sicutque umbra nocte ad manus nostras adeat.','уксус (Belladonna tincturam); вода (Aqua); красный краситель (Papilionis alae); жидкое мыло (Cochleae mucus); сода (Fera feniculi pollen)','В 50 мл воды добавить краситель, перемешать. Добавить 4 пипетки жидкого мыла, перемешать. Добавить 20 мл уксуса. Добавить 1 шт. соды.','Выделяется цветная мыльная пена',''],
+'Колыбель Неуязвимости':['Sit [Имя ребенка] in occulto et ab oculis mentibusque manibusque malis abscondātur. Ne aliquis sciat, ne aliquis inveniat. Genus verum tormenta nesciat.','вода (Aqua); масло (Essentia solis); черный (Quercus cortex) и красный (Papilionis alae) красители; шипучка (Cor manticorae)','В стакан 50 мл воды, добавить черный и красный краситель, перемешать. Добавить 100 мл масла. Разломать и добавить шипучку.','Лава-лампа',''],
+'Нити Судьбы':['In silentio, ubi secrēta dormiunt, vera vetusta in corde sonant. Sanguinem [Имени] voco ad lucem. Fila fortūnae semper invenias.','молоко (Lac caprae); черный краситель (Quercus cortex); уксус (Belladonnae tinctura)','В малый стакан налить молоко и добавить черный краситель, перемешать. Вылить смесь на тарелку, добавить 2 чайные ложки уксуса.','Молоко свернётся, получатся чёрные хлопья','Если один из двоих мёртв — нужна вещь умершего; если оба живы — кровь одного из них'],
+'Сердечный Щит':['Praesidio tuo, quid lux tenera in nocte est, transeant mala sicut umbrae. Inde ab hoc tempore in corde mea tutus sis.','перекись водорода (Lupi saliva); марганцовка (Locustae pedes)','В стакан 2 чайные ложки перекиси, добавить пол-лопаточки марганцовки.','Выделение «дыма»','Нужно показать друг другу весь свой отпечаток. Только на улице: свечей нет, расставить предметы по цветам и сторонам света'],
+'Несмываемый след':['In umbris noctis, quando stellae fulgent, verbum susurro. Orbis terrārum rigescit. Fortitudinem meam colligo, in fluminibus invenio. In cordem meam partem magiae impōno.','перекись водорода (Lupi saliva); вода (Aqua); дрожжи (Ursi unguis); лучина (Assula) — на уличном алтаре','В треть большого стакана воды флакон дрожжей, дать набухнуть. Зажечь лучину. Добавить 1 ч. л. перекиси в дрожжи. Погасить лучину и опустить тлеющую в лунку в пене, не касаясь пены.','Лучина снова загорается','На крови жертвы. Только на улице: свечей нет, расставить предметы по цветам и сторонам света'],
+'Тьма Бездвижности':['In tenebris noctis, ubi umbrae susurrant; Verbum vetustum in corde sonat. Mundum mea voluntāte rigābo; Paralysim plenam impōnam super [Имя].','перекись водорода (Lupi saliva); красный краситель (Papilionis alae); жидкое мыло (Cochleae mucus); дрожжи + вода (Ursi unguis + Aqua)','Развести дрожжи в воде, дать постоять 5 минут. В малый стакан перекись, добавить краситель и 4 пипетки моющего средства. Влить смесь перекиси в дрожжи.','Выделение мыльной пены','Нужна кукла-жертва и рисунок части отпечатка жертвы на алтаре; вторая ведьма связывает куклу нитками со словами «Как кукла эта связана, так и [Имя] пусть недвижим/а будет». Потом рисунок привязать к кукле и спрятать её'],
+'Вечный Путь':['In umbra stellārum, ubi tempus abest, [Имя] vires, quae in corde ardent, congregābit. Lunae lux serenitas fiat ritusque immortalitātis in aetērnum inveniātur.','1 таблетка горючего; 4 таблетки глюконата кальция (выдаём за крахмал, Ossis pulvis); дрожжи (Ursi unguis); глицерин (Ova serpentis); сахар (Tritonis oculi)','На горелку поставить таблетки глюконата кальция, поджечь горелку.','Серые закручивающиеся столбы','Все участники получают полную физическую неуязвимость. Только на улице: свечей нет, расставить предметы по цветам и сторонам света'],
+'Шепот Родословной':['Sanguis qui fluit, spiritus qui vivit, nomen quod vocat! Susurro sanguinis, revela mihi nomen eius, cuius sanguinem teneo in manibus meis!','каркадэ (Hibiscus nocturnus); английская лаванда; пучколист; камень с рунами (мужчина и белая звезда)','Взять землю и обратиться к предкам. Капнуть гибискус в чашу с водой и добавить кровь жертвы. Зажечь красную свечу. Окунуть перо в воду с кровью, провести над пламенем, потом над пеплом.','—','На крови жертвы, только на улице. Север (Земля): горсть чёрной земли с кладбища или от старого дуба, рядом камень с защитными символами. Восток (Воздух): перо совы или ворона, рядом чаша с пеплом. Запад (Вода): чаша с родниковой водой, рядом чаша с гибискусом. Юго-Восток (Огонь и Воздух): свечи красная и чёрная, рядом английская лаванда. Юго-Запад (Вода и Земля): сосуд с кровью, рядом пучколист'],
+'Луч света':['In mentis nebula, ubi tenēbrae errant, lux sicut Aurora surgens fulget. Redeat ratio, ut columba domum redit, iterumque [Имя] cor suum audiat.','молоко (Lac caprae); вода (Aqua); черный (Quercus cortex) и синий (Squamae draconis) красители; жидкое мыло (Cochleae mucus)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Рассвет Чувств':['Ut cor [Имени] ex somno frigido surgat et sentimenta omnia in eo fulgant et gaudium affectioque passioque somno excitentur.','масло (Essentia solis); черный (Quercus cortex) и красный (Papilionis alae) красители; вода (Aqua)','В стакан налить воду. В рюмке смешать масло и красители (черный и красный). Аккуратно перелить смесь в стакан с водой.','Нити красителя опускаются в воду',''],
+'Пелена спокойствия':['Ut nitor spei animam tuam illuminet, quando in nocte obscurissima erras. [Имя], audax i, sicut bellātor in proelio. Terror abeat tuque redi.','молоко (Lac caprae); черный (Quercus cortex) и красный (Papilionis alae) красители; жидкое мыло; вода (Aqua)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Изгнание суккуба':['Ventes libertātis animam [Имени] portant. Lumine ratiōnis umbras expello. Libīdo in tenebras exeat corque [Имени] tute sit.','молоко (Lac caprae); синий (Squamae draconis) и желтый (Taraxaci semina) красители; жидкое мыло; вода (Aqua)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Разрушение оков':['Nebula magica, sicut catēnae captīvi rumpant, evanesce! Ut [Имя] libertātem suam iterum accipiat deceptioque carminum abeat.','масло (Essentia solis); синий (Squamae draconis) и желтый (Taraxaci semina) красители; вода (Aqua)','В стакан налить воду. В рюмке смешать масло и красители (синий и желтый). Аккуратно перелить смесь в стакан с водой.','Нити красителя опускаются в воду',''],
+'Защита разума':['Ut [Имя] verbis aliēnis numquam succūmbet. Ex hoc tempore nemo ratiōnem ejus capere possit. Cogita! Noli ludis credere! Libertātem in corde, non in umbris, invēni!','молоко (Lac caprae); черный (Quercus cortex) и желтый (Taraxaci semina) красители; жидкое мыло (Cochleae mucus); вода (Aqua)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Триумф магии':['Scutum nitidum, quod [Имя] in itinere stetit, verbo virtūtis frango. Sicut gladius carmen meum praesidium dissecābit obstaculaque delēbit.','молоко (Lac caprae); черный (Quercus cortex), синий (Squamae draconis) и красный (Papilionis alae) красители; жидкое мыло (Cochleae mucus); вода (Aqua)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Печать свободы':['Ut verbum antiquum et siderum lux consecratiōnes ab [Имени] extrūdant! [Имя], catēnas rumpe! Horis singulis umbra abibit vitaque redibit.','вода (Aqua); белый кандурин (Pulvis siderum); светящиеся кубики (Gemma subterranea)','В стакан аккуратно опустить кубики. В рюмке смешать воду и кандурин. Аккуратно перелить содержимое рюмки в стакан.','Кубики начинают светиться',''],
+'Исцеляющий Поток':['Venēna abeant, sicut fumus in vento fugit, corpusque valens et sanus sit. [Имя], malo omne liberātus es, ut vita tibi levis sit!','ПВА (Succus arboreus); черный (Quercus cortex) и красный (Papilionis alae) красители; мыло (Cochleae mucus)','В тарелку налить ПВА. Каждый краситель отдельно смешать с водой и аккуратно капнуть на ПВА, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Возвращение Порядка':['Ut carmina [на Имя] posita evanescant, sicut pulvis ventum pervolat. Amōdo vis eorum invisibilis sit potestasque [к Имени] redeat.','ПВА (Succus arboreus); синий (Squamae draconis) и желтый (Taraxaci semina) красители; мыло (Cochleae mucus)','В тарелку налить ПВА. Каждый краситель отдельно смешать с водой и аккуратно капнуть на ПВА, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Тысяча осколков':['Scutum, quod speculum simulat, in tenebris video. Ut mille in fragmenta collidat et [Имя] nudus inermisque mihi sit.','молоко (Lac caprae); черный (Quercus cortex), красный (Papilionis alae) и желтый (Taraxaci semina) красители; жидкое мыло (Cochleae mucus); вода (Aqua)','В тарелку налить молоко. Каждый краситель отдельно смешать с водой и аккуратно капнуть на молоко, дать растечься. Капнуть мылом в центр красителя.','Краситель под действием мыла смещается к краям тарелки',''],
+'Огонь жизни':['Maledictiōnis tenebrae in obliviōnem eant. Dispergo carmina venenaque sincēra lumine. Vita redit, sicut sol exoritur, morsque abit [Имя]que reviviscit.','вода (Aqua); марганцовка (Locustae pedes); сахар (Tritonis oculi); средство для прочистки труб (Lunaris ros)','В треть большого стакана налить средство для прочистки труб, добавить 1 флакон сахара, размешать до растворения. В полную малую чашу воды добавить пол-лопаточки марганцовки, растворить. Вылить раствор в большой стакан.','Жидкость из розовой становится синей, а потом жёлтой',''],
+'Зов рока':['Ut scutum [Имени] quod a casibus defendat sicut nebula mane dispergat. Ut rimas agat in fragmenta collidatque vim omnem perdatque.','вода (Aqua); золотой кандурин (Pulvis aureus); светящиеся кубики (Gemma subterranea)','В стакан опустить кубики. В другой стакан налить воду, добавить золотой кандурин и перемешать. Перелить смесь в первый стакан.','Кубики начинают светиться',''],
+'Разрушение колыбели':['Ut praesidium, quod viam vetat, in ventos abeat. [Имя] in vi mea flammat. Capere [Имя] leviter possum.','масло (Essentia solis); красители красный (Papilionis alae), синий (Squamae draconis), желтый (Taraxaci semina); вода (Aqua)','В стакан налить воду. В рюмке смешать масло и красители (красный, синий, желтый). Аккуратно перелить смесь в стакан с водой.','Нити красителя опускаются в воду','']
+};
+// Зелья: рецепт (цвета компонентов) и лорный рецепт — по документу «Зельеварение»
+const PCHK={1:['Синий + белый кандурин','Кобальтовый пепел, Призрачный порошок, Вода, Сапфир'],2:['Синий + золото','Шафран, Кобальтовый пепел, Вода, Изумруд'],3:['Красный + синий','Кармин, Кобальтовый пепел, Вода, Аметист'],4:['Красный + золото','Кармин, Шафран, Вода, Янтарь'],5:['Красный + красный + синий + жёлтый + жёлтый + золото','Кармин, Адский уголь, Вода, Гиацинт'],6:['Красный + белый кандурин','Кармин, Призрачный порошок, Вода, Морганит'],7:['Красный + красный + жёлтый + синий + синий + белый кандурин',''],8:['Жёлтый + белый кандурин','']};
+
+// Полные рецепты — по документу «Зелья (рисунки+рецепты)»: [ингредиенты, подготовка алтаря, смешивание, результат, камень]
+const PREC={
+1:['Squamae draconis, Pulvis siderum, Aqua, Сапфир, символы мистерии','Расположите спиралевидный, солнцевидный и луновидный символы мистерии, начертанные на листе бумаги. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Свечу нельзя поместить в луч пентаграммы с треугольниками.','Наполните сосуд Aqua, добавьте Squamae draconis, добавьте Pulvis siderum.','Голубой цвет','Сапфир — кристалл ГОЛУБОГО цвета'],
+2:['Squamae draconis, Pulvis aureus, Aqua, Изумруд, символы мистерии','Расположите символы мистерии sol (поправить на знак Бездны), luna и terre, начертанные на листе бумаги. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Свечу нужно поместить в луч пентаграммы с более чем одним кругом.','Наполните сосуд Aqua, добавьте Squamae draconis, добавьте Pulvis aureus.','Зелёный цвет','Камень ЗЕЛЁНОГО цвета'],
+3:['Sambuci extractum, Squamae draconis, Aqua, Аметист, символы мистерии','Расположите символы парных спиралей и бесконечности, символ рыб — избегая треугольника. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Камень нельзя поместить в луч пентаграммы с квадратом. Камень и рыбы могут меняться местами — оба правильно.','Наполните сосуд Aqua, добавьте Sambuci extractum, добавьте Squamae draconis.','Фиолетовый цвет','Камень насыщенного розового цвета с переходом в фиолетовый'],
+4:['Sambuci extractum, Pulvis aureus, Aqua, Янтарь, символы мистерии','Расположите символы глаза с крестом, глаза с трёхконечной фигурой и четырёх окружностей. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Камень нельзя поместить в луч с тремя кругами, а свеча должна быть рядом с треугольником.','Наполните сосуд Aqua, добавьте Sambuci extractum, добавьте Pulvis aureus.','Оранжевый цвет','Камень ОРАНЖЕВОГО цвета'],
+5:['Sambuci extractum ×2, Rudbeciae pulvis ×2, Pulvis aureus, Squamae draconis, Aqua, Гиацинт, символы мистерии','Расположите символы женщины, воды и замкнутого пути. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Камень нельзя поместить в луч с треугольником, свечу нужно поместить в луч с чашей.','Наполните сосуд Aqua, добавьте Sambuci extractum (две порции), Rudbeciae pulvis (две порции), Pulvis aureus, Squamae draconis.','Коричневый цвет с тёплым отблеском','Камень насыщенного КРАСНОГО или КОРИЧНЕВОГО цвета'],
+6:['Sambuci extractum, Pulvis siderum, Aqua, Морганит, символы мистерии','Символ человека и направления — на конец пентаграммы с тремя кругами, но без одного треугольника. Символ старца и звезды — на конец пентаграммы без круговых элементов. Две свечи разных цветов — в два луча с парными символами. В оставшийся луч — камень.','Наполните сосуд Aqua, добавьте Sambuci extractum, добавьте Pulvis siderum.','Розовый цвет с холодным блеском','Камень светло-РОЗОВЫЙ, местами прозрачный'],
+7:['Rudbeciae pulvis, Squamae draconis ×2, Pulvis siderum, Sambuci extractum ×2, Aqua, Авантюрин, символы мистерии','Расположите символ шести сфер; символ сферы с тремя глазами — на круге Скарабея, на Алтарном круге; символ сферы, разделённой на три части. В два оставшихся конца пентаграммы поместите камень и свечу любого цвета. Камень нельзя поместить в луч с треугольником, свечу нужно поместить в луч с чашей.','Наполните сосуд Aqua, добавьте Rudbeciae pulvis, Squamae draconis (две порции), Pulvis siderum, Sambuci extractum (две порции).','Почти чёрный цвет с серебристым отблеском','Камень ТЁМНО-СИНИЙ с серебристыми блёстками'],
+8:['Rudbeciae pulvis, Pulvis siderum, Aqua, Цитрин, символы мистерии','Символ Тайны — на конец пентаграммы с Союзом, но без одного треугольника. Символ Истины — между Чашей и Путём. Две свечи разных цветов — в два луча с парными символами. В оставшийся луч — камень.','Наполните сосуд Aqua, добавьте Rudbeciae pulvis, добавьте Pulvis siderum.','Сверкающий светло-жёлтый цвет','Камень ЖЁЛТЫЙ, местами может быть прозрачным']
+};
+
+// Рисунки свечей для заклинаний и ритуалов — из «Заклятия для регов (новые)», по порядку таблицы
+const SPIMGS=['Проверка потенциала','Затмение разума','Глубинная тьма','Взгляд Деймоса','Игра Суккуба','Магические оковы','Ясный взор','Духовный магнит','Щит Астральной Непроницаемости','Заклинание жребия','Заклинание неудачи','Заклинание интоксикации','Древо рода','Заклинание чистоты','Воля хаоса','Слово Истины','Защита Персея','Быстрое угасание','Оберег от рока','Заклинание вора','Колыбель Неуязвимости','Нити Судьбы','Сердечный Щит','Несмываемый след','Тьма Бездвижности','Вечный Путь','Луч света','Рассвет Чувств','Пелена спокойствия','Изгнание суккуба','Разрушение оков','Защита разума','Триумф магии','Печать свободы','Исцеляющий Поток','Возвращение Порядка','Тысяча осколков','Огонь жизни','Зов рока','Разрушение колыбели'];
+const SPIMG=Object.fromEntries(SPIMGS.map((n,i)=>[n,'img/sp/'+i+'.png']));
+// Символы мистерий для алтаря — из «Зелья (рисунки+рецепты)», как в документе
+const PSYM={1:[['спиралевидный символ',[1]],['солнцевидный символ',[11,10]],['луновидный символ',[2]]],2:[['символ sol (поправить на знак Бездны)',[4]],['символ luna',[5,2]],['символ terre',[7]]],3:[['символ парных спиралей',[10,5]],['символ бесконечности',[13]],['символ рыб — избегая треугольника',[11]]],4:[['символ глаза с крестом',[1]],['символ глаза с трехконечной фигурой',[13]],['символ четырех окружностей',[11]]],5:[['символ женщины',[11,17]],['символ воды',[13]],['символ замкнутого пути',[5]]],6:[['символ человека и направления — на конец с тремя кругами, но без одного треугольника',[]],['символ старца и звезды — на конец без круговых элементов',[]]],7:[['символ шести сфер',[11,17]],['символ сферы с тремя глазами — на круге Скарабея',[]],['символ сферы, разделенной на три части',[5]]],8:[['символ Тайны — на конец с Союзом, но без одного треугольника',[]],['символ Истины — между Чашей и Путем',[]]]};
+
+const COLS=['chars','spells','brews','drinks','combos','artifacts','knows','oaths'];
+const S={chars:[],spells:[],brews:[],drinks:[],combos:[],artifacts:[],knows:[],oaths:[],names:{},user:null,loaded:{},db:null,canWrite:true,me:null,q:{}};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const byId=id=>S.chars.find(c=>c.id===id);
+const cname=id=>{const c=byId(id);return c?c.name:(id||'—')};
+const who=id=>id&&byId(id)?`<button class="who" data-who="${esc(id)}">${esc(cname(id))}</button>`:`<span class="muted">${esc(id||'—')}</span>`;
+const hm=t=>{if(!t)return'—';const d=new Date(t);return d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+(new Date().toDateString()===d.toDateString()?'':' '+d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'}))};
+const durTxt=m=>m===-1?'разовое':m===0?'до снятия':m==null?'—':m>=60?(m/60)+' ч':m+' мин';
+const sortChars=()=>[...S.chars].sort((a,b)=>(HOUSES.indexOf(a.house)-HOUSES.indexOf(b.house))||a.name.localeCompare(b.name,'ru'));
+const comboOf=(a,b)=>{a=+a;b=+b;const [x,y]=a<b?[a,b]:[b,a];return S.combos.find(c=>+c.a===x&&+c.b===y)};
+
+function charSelect(name,val,allowEmpty,emptyLabel){
+  const groups={};sortChars().forEach(c=>{(groups[c.house||'Прочие']??=[]).push(c)});
+  return `<select class="in" name="${name}">${allowEmpty?`<option value="">${esc(emptyLabel||'—')}</option>`:''}${Object.entries(groups).map(([h,cs])=>`<optgroup label="${esc(h)}">${cs.map(c=>`<option value="${esc(c.id)}"${c.id===val?' selected':''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+}
+const potSelect=(name,val,empty)=>`<select class="in" name="${name}">${empty?`<option value="">${empty}</option>`:''}${PO.map(p=>`<option value="${p.n}"${+val===p.n?' selected':''}>${esc(pname(p.n))}</option>`).join('')}</select>`;
+const parseDur=t=>{t=String(t||'');let m=t.match(/(\d+)\s*мин/);if(m)return+m[1];m=t.match(/(\d+)\s*час/);if(m)return+m[1]*60;if(/1\s*час|Действует 1 час/.test(t))return 60;return 0};
+const timer=(at,dur)=>{if(!dur)return null;const l=at+dur*60000-Date.now();if(l<=0)return{k:'end',t:'закончилось'};const m=Math.ceil(l/60000);return{k:m<=5?'warn':'ok',t:(m>=60?Math.floor(m/60)+' ч '+(m%60)+' мин':m+' мин')}};
+const FATIGUE=/магическая усталость/i,VIGOR=/магическая бодрость/i;
+function spellState(s){
+  if(s.deferred&&!s.ended)return{k:'warn',t:'⚜ отложено',p:1,live:false,def:true};
+  if(s.ended)return{k:'off',t:'снято в '+hm(s.ended),p:0,live:false};
+  if(s.dur===-1)return{k:'off',t:'разовое · применено',p:0,live:false};
+  if(!s.dur)return{k:'ok',t:'до снятия',p:1,live:true};
+  const left=s.start+s.dur*60000-Date.now();
+  if(left<=0)return{k:'end',t:'время вышло '+Math.round(-left/60000)+' мин назад',p:0,live:true};
+  const m=Math.ceil(left/60000);
+  return{k:m<=5?'warn':'ok',t:(m>=60?Math.floor(m/60)+' ч '+(m%60)+' мин':m+' мин'),p:left/(s.dur*60000),live:true};
+}
+
+/* ---------- механики: что действует на персонаже, щиты и предупреждения ---------- */
+const liveSp=id=>S.spells.filter(s=>s.target===id&&!s.deferred&&!s.ended&&spellState(s).live&&spellState(s).k!=='end');
+const activeOn=(id,name)=>liveSp(id).filter(s=>s.name===name);
+const liveArts=id=>S.artifacts.filter(a=>a.bearer===id&&!a.ended&&(!a.dur||a.at+a.dur*60000>Date.now()));
+const liveDrinks=id=>S.drinks.filter(d=>d.drinker===id&&(d.dur?d.at+d.dur*60000>Date.now():Date.now()-d.at<30*60000));
+const PROT=[
+ ['spell','Щит Астральной Непроницаемости',['Глубинная тьма','Затмение разума','Взгляд Деймоса','Духовный магнит','Игра Суккуба']],
+ ['spell','Оберег от рока',['Заклинание жребия','Воля хаоса']],
+ ['spell','Колыбель Неуязвимости',['Заклинание вора','Древо рода']],
+ ['art','Амулет Гармонии',['Взгляд Деймоса','Глубинная тьма']],['art','Амулет разума',['Затмение разума']],['art','Печать жизни',['Быстрое угасание']],['art','Амулет бесстрашия',['Взгляд Деймоса']],['art','Эссенция усиления',['Заклинание интоксикации']],['art','Амулет сердца',['Заклинание вора']],['art','Амулет скрытности',['Несмываемый след']],
+ ['pot',8,['Взгляд Деймоса']],['pot',4,['Немота']],['pot',5,['Несмываемый след']],['pot',3,['Слово Истины']],['pot',6,['Игра Суккуба']],
+ ['fx','Защита от внушения',['Духовный магнит']],['fx','Защита от смертельного проклятья',['Быстрое угасание']]
+];
+function protections(id){const out=[];const sp=liveSp(id),ar=liveArts(id),dr=liveDrinks(id);
+ for(const [t,n,bl] of PROT){let src=null;
+  if(t==='spell'&&sp.some(s=>s.name===n))src='заклинание «'+n+'»';
+  if(t==='art'&&ar.some(a=>String(a.result).startsWith(n)))src='артефакт «'+n+'»';
+  if(t==='pot'&&dr.some(d=>!d.potion2&&+d.potion===n))src=POB[n].name;
+  if(t==='fx'&&dr.some(d=>String(d.effect).includes(n)))src='сочетание зелий («'+n+'»)';
+  if(src)out.push([src,bl])}
+ return out}
+function spellWarn(name,caster,target){const w=[],c=SPB[name];if(!c)return w;const ca=byId(caster);
+ if(ca){const lv=parseInt(ca.level)||0;if(c.lvl&&lv&&lv<c.lvl)w.push(`Круг кастующего (${lv}) ниже сложности (${c.lvl}). Нужен артефакт или временный +1 уровень${liveArts(caster).length?': на нём '+liveArts(caster).map(a=>a.result.split(' — ')[0]).join(', '):''}.`);
+  if(activeOn(caster,'Заклинание неудачи').length)w.push('На кастующем Заклинание неудачи — это заклинание не сработает и запишется как несработавшее, неудача снимется.');
+  if(activeOn(caster,'Воля хаоса').length)w.push('На кастующем Воля хаоса — магия работает случайным образом.');
+  if(c.cat==='Ведьмины мешочки'&&activeOn(caster,'Магические оковы').length)w.push('На кастующем Магические оковы — запрет делать мешочки.');
+  if(ca.fatigue)w.push('У кастующего магическая усталость.');
+  const nd=S.spells.filter(s=>s.caster===caster&&s.deferred&&!s.ended).length;if(c.def&&nd>=lv&&lv)w.push(`Отложенных у кастующего уже ${nd} — не больше круга (${lv}).`)}
+ if(target){for(const [src,bl] of protections(target))if(bl.includes(name))w.push(`Цель защищена: ${src} — «${name}» не подействует.`);
+  if(activeOn(target,'Защита Персея').length&&c.cat==='Заклятия'&&c.dur>0)w.push('На цели Защита Персея (зеркало): длящееся проклятие отразится на кастующего.');
+  if(activeOn(target,'Сердечный Щит').length)w.push('На цели Сердечный Щит — партнёр может принять заклятие на себя.');
+  if(activeOn(target,name).length&&c.dur>0)w.push('Это заклинание уже действует на цели.')}
+ return w}
+const whoBy=x=>x&&(x.byName||S.names[x.by])?`<div class="muted" style="font-size:11.5px">внёс: ${esc(x.byName||S.names[x.by])}</div>`:'';
+
+/* ---------- data ---------- */
+const sync=(cls,txt)=>{const e=$('#sync');e.className='sync '+cls;e.lastElementChild.textContent=txt};
+async function save(col,obj){
+  if(!S.db){sync('bad','Нет связи — запись не сохранена');return}
+  const id=obj.id||uid();const data={...obj};delete data.id;data.upd=Date.now();const mn=master();if(mn)data.byName=mn;
+  try{await S.db.collection(col).doc(id).set(data);sync('ok','Сохранено · все мастера видят')}
+  catch(e){sync('bad','Не удалось сохранить: нет прав на запись?');console.log(e)}
+}
+async function del(col,id){try{await S.db.collection(col).doc(id).delete();sync('ok','Удалено')}catch(e){sync('bad','Не удалось удалить')}}
+
+/* ---------- views ---------- */
+function kpis(){
+  const act=S.spells.filter(s=>{const st=spellState(s);return st.k==='ok'||st.k==='warn'}).length;
+  const brewed=S.brews.reduce((a,b)=>a+(+b.qty||0),0);
+  $('#kpis').innerHTML=[[act,'заклинаний действует'],[S.spells.filter(s=>spellState(s).k==='end').length,'истекли, не сняты'],[brewed,'зелий сварено'],[S.drinks.length,'зелий выпито'],[S.artifacts.filter(a=>!a.ended&&(!a.dur||a.at+a.dur*60000>Date.now())).length,'артефактов действует'],[S.chars.filter(c=>c.fatigue).length,'с маг. усталостью'],[S.spells.filter(s=>s.deferred&&!s.ended).length,'отложено']].map(([n,l])=>`<div class="kpi"><b>${n}</b>${l}</div>`).join('');
+}
+const filt=(list,keys)=>{const q=(S.q[cur()]||'').toLowerCase();return !q?list:list.filter(x=>keys.some(k=>String(k(x)??'').toLowerCase().includes(q)))};
+const dis=()=>S.canWrite?'':' disabled';
+const bar=(title,btns)=>`<div class="bar"><h2>${title}</h2><input class="in" type="search" id="q" placeholder="Поиск…" value="${esc(S.q[cur()]||'')}" aria-label="Поиск">${(btns||[]).map(([l,a])=>`<button class="btn p" data-add="${a}"${dis()}>${l}</button>`).join('')}</div>`;
+
+const V={
+check(){
+  const q=(S.q.check||'').toLowerCase();const hit=(...a)=>!q||a.join(' ').toLowerCase().includes(q);
+  const sc=c=>{const k=CHK[c.name]||[];return `<details class="card ck"><summary>${SPIMG[c.name]?`<img class="cnd" src="${SPIMG[c.name]}" alt="Расстановка свечей: ${esc(c.name)}" loading="lazy">`:''}<span class="cat">${esc(c.cat)}${c.lvl?' · сложность '+c.lvl:''}${c.def?' · ⚜ можно отложить':''}</span><h3>${esc(c.name)}</h3><span class="muted">${esc(c.eff)} · ${durTxt(c.dur)}${c.counter?' · контрзаклятие: '+esc(c.counter):''}</span><div class="res">Итог: ${esc(k[3]||'—')}</div></summary>${k[0]?`<p><b>Формула.</b> <i>${esc(k[0])}</i></p>`:''}${k[1]?`<p><b>Ингредиенты.</b> ${esc(k[1])}</p>`:''}${k[2]?`<p><b>Порядок.</b> ${esc(k[2])}</p>`:''}${k[4]?`<p class="t-warn"><b>Важно.</b> ${esc(k[4])}</p>`:''}</details>`};
+  const cats=['Заклятия','Ритуалы','Контрзаклятия'];
+  const pc=PO.filter(p=>hit(p.name,p.sym,p.color,p.eff,(PCHK[p.n]||[]).join(' '),(PREC[p.n]||[]).join(' ')));
+  return `<div class="bar"><h2>Проверка</h2><input class="in" type="search" id="q" placeholder="Заклинание, ингредиент, итог…" value="${esc(S.q.check||'')}" aria-label="Поиск"></div>
+  <p class="hint">В рисунке все пять слотов должны быть заняты свечами (белый слот — белая свеча). Картинка на карточке — правильная расстановка свечей. Нажмите на карточку, чтобы раскрыть формулу, ингредиенты и порядок. Игровое название ингредиента — в скобках.</p><details class="card" style="margin-bottom:12px"><summary class="btn s" style="display:inline-flex;align-items:center">Алтарный круг</summary><img class="myst" src="img/altar-circle.jpg" alt="Алтарный круг" loading="lazy"></details>
+  ${cats.map(c=>{const l=SP.filter(s=>s.cat===c&&hit(s.name,s.eff,s.counter,(CHK[s.name]||[]).join(' ')));return l.length?`<h3 style="font-size:26px;margin:20px 0 8px">${c}</h3><div class="ckl">${l.map(sc).join('')}</div>`:''}).join('')}
+  ${pc.length?`<h3 style="font-size:26px;margin:20px 0 8px">Зелья</h3><p class="muted" style="margin-top:0">Два зелья за раз применяются только при мастере. После применения мастер выдаёт чип с описанием эффекта и тайм-стопом.</p><p class="hint">Место проведения: домашний алтарь. Вместилище для приготовления должно содержать стекло и дерево. Мешать исключительно серебряными приборами.</p><div class="ckl">${pc.map(p=>{const r=PREC[p.n];return `<div class="card ck"><span class="cat">№ ${p.n} · символ: ${esc(p.sym)}</span><h3>${esc(p.name)}</h3><img class="myst" src="img/myst${p.n}.jpg" alt="Мистерия: ${esc(p.name)}" loading="lazy"><div class="res">Результат: ${esc(r[3])}</div><div class="muted">${esc(r[4])}</div><p><b>Ингредиенты.</b> ${esc(r[0])}</p><p><b>Алтарь.</b> ${esc(r[1])}</p><div class="syms">${(PSYM[p.n]||[]).map(([l,ims])=>`<div class="sym">${ims.map(i=>`<img src="img/sym/${i}.jpg" alt="" loading="lazy">`).join('')||'<span class="muted">—</span>'}<span>${esc(l)}</span></div>`).join('')}</div><p><b>Смешивание.</b> ${esc(r[2])}</p><p><b>Цвета компонентов:</b> ${esc(PCHK[p.n][0])}${PCHK[p.n][1]?' · <b>лорный рецепт:</b> '+esc(PCHK[p.n][1]):''}</p><p><b>Эффект.</b> ${esc(p.eff)}</p><details><summary class="btn s" style="display:inline-flex;align-items:center;margin-top:8px">Правильный алтарь</summary><img class="myst" src="img/altar${p.n}.jpg" alt="Правильный алтарь: ${esc(p.name)}" loading="lazy"></details></div>`}).join('')}</div>`:''}
+  ${hit('мешочек','слепота','немота','смех','паралич')?`<h3 style="font-size:26px;margin:20px 0 8px">Ведьмины мешочки</h3><p class="hint">Делаются через рега: на нарративе рассказать, что кладут внутрь; обязательно кукла с отличительной чертой цели. Цель не видит маг. отпечатка кастующего. До подкладывания мешочек может трогать кто угодно, после — только цель. Подкладывать в комнату игрока, изготавливать в алтарной своего дома, после подкладывания сообщить регу дома. Заговоры: Слепота, Немота, Смех, Частичный паралич.</p>`:''}`;
+},
+grid(){
+  const only=S.onlyFx;const q=(S.q.grid||'').toLowerCase();
+  const fx=c=>{
+    const sp=S.spells.filter(s=>s.target===c.id&&spellState(s).live);
+    const dr=S.drinks.filter(d=>d.drinker===c.id).sort((a,b)=>b.at-a.at);
+    const ar=S.artifacts.filter(a=>a.bearer===c.id&&!a.ended&&(!a.dur||a.at+a.dur*60000>Date.now()));
+    return{sp,dr,ar,n:sp.length+dr.filter(d=>{const t=timer(d.at,d.dur);return t&&t.k!=='end'}).length+ar.length+(c.fatigue?1:0)};
+  };
+  const groups={};sortChars().filter(c=>!q||[c.name,c.player,c.house].some(x=>String(x||'').toLowerCase().includes(q))).forEach(c=>{const f=fx(c);if(only&&!f.n)return;(groups[c.house||'Прочие']??=[]).push([c,f])});
+  const card=([c,f])=>`<div class="card gc${f.n?' on':''}"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">${who(c.id)}<span class="muted" style="font-size:12.5px">${esc(c.player||'')}</span>${c.fatigue?'<span class="tag t-end">маг. усталость</span>':''}${c.status&&c.status!=='в игре'?`<span class="tag t-warn">${esc(c.status)}</span>`:''}</div>
+   ${f.sp.length?`<div class="gl"><span class="cat">Заклинания</span>${f.sp.map(s=>{const st=spellState(s);return `<div>${esc(s.name)} <span class="muted">от ${esc(cname(s.caster))}</span> · <b class="t-${st.k}">${esc(st.t)}</b>${SPB[s.name]?.counter?`<span class="muted"> · снимает ${esc(SPB[s.name].counter)}</span>`:''}</div>`}).join('')}</div>`:''}
+   ${f.dr.length?`<div class="gl"><span class="cat">Выпито</span>${f.dr.slice(0,6).map(d=>{const t=timer(d.at,d.dur);return `<div>${esc(POB[d.potion]?.name||d.potion)}${d.potion2?' + '+esc(POB[d.potion2]?.name||d.potion2):''} <span class="muted">${hm(d.at)}</span>${t?` · <b class="t-${t.k}">${esc(t.t)}</b>`:''}<div class="muted" style="font-size:12.5px">${esc(d.effect)}</div></div>`}).join('')}</div>`:''}
+   ${f.ar.length?`<div class="gl"><span class="cat">Артефакты</span>${f.ar.map(a=>{const t=timer(a.at,a.dur);return `<div>${esc(a.result.split(' — ')[0])}${t?` · <b class="t-${t.k}">${esc(t.t)}</b>`:''}</div>`}).join('')}</div>`:''}
+   ${(()=>{const pr=protections(c.id),df=S.spells.filter(s=>s.caster===c.id&&s.deferred&&!s.ended);return (pr.length?`<div class="gl"><span class="cat">Защищён</span>${pr.map(([s,b])=>`<div class="muted" style="font-size:12.5px">${esc(s)}: от ${esc(b.join(', '))}</div>`).join('')}</div>`:'')+(df.length?`<div class="gl"><span class="cat">⚜ Держит отложенные</span>${df.map(s=>`<div>${esc(s.name)}</div>`).join('')}</div>`:'')})()}
+   ${!f.n&&!f.dr.length?'<div class="muted" style="font-size:13px">Эффектов нет</div>':''}</div>`;
+  return `<div class="bar"><h2>Сетка ролей</h2><input class="in" type="search" id="q" placeholder="Персонаж, игрок, род…" value="${esc(S.q.grid||'')}" aria-label="Поиск"><button class="btn${only?' p':''}" data-only>${only?'Показаны только с эффектами':'Только с эффектами'}</button><button class="btn p" data-add="spells"${dis()}>+ Заклинание</button><button class="btn p" data-add="drinks"${dis()}>+ Выпито</button></div>`+
+   (Object.keys(groups).length?Object.entries(groups).map(([h,l])=>`<h3 style="font-size:24px;margin:18px 0 8px">${esc(h)} <span class="muted" style="font:400 14px Inter">${l.length}</span></h3><div class="ggrid">${l.map(card).join('')}</div>`).join(''):'<div class="empty">Ни на ком сейчас нет эффектов.</div>');
+},
+spells(){
+  const all=filt([...S.spells].sort((a,b)=>(b.start||0)-(a.start||0)),[s=>s.name,s=>cname(s.caster),s=>cname(s.target),s=>s.effect]);
+  const live=all.filter(s=>spellState(s).live);const defs=all.filter(s=>s.deferred&&!s.ended);
+  const cands=live.map(s=>{const st=spellState(s);const c=SPB[s.name];return `<div class="cand ${st.k}"><div class="cat">${esc(s.cat||'')}${c&&c.lvl?' · ур. '+c.lvl:''}</div><h3>${esc(s.name)}</h3><div class="m">${who(s.caster)} → ${who(s.target)}</div><div class="left t-${st.k}">${esc(st.t)}</div>${s.effect?`<div class="m">${esc(s.effect)}</div>`:''}${c&&c.counter?`<div class="m">Снимается: ${esc(c.counter)}</div>`:''}<div style="margin-top:8px;display:flex;gap:6px"><button class="btn s" data-end="${esc(s.id)}"${dis()}>Снять</button><button class="btn s" data-edit="spells:${esc(s.id)}">Изменить</button></div><div class="wax" style="width:${Math.round(st.p*100)}%"></div></div>`}).join('');
+  return bar('Заклинания',[['+ Наложить','spells']])+(defs.length?`<h3 style="font-size:22px;margin:0 0 6px">⚜ Отложенные</h3><div class="candles">${defs.map(s=>`<div class="cand"><h3>${esc(s.name)}</h3><div class="m">держит ${who(s.caster)}${s.target?' → '+who(s.target):''}</div><div style="margin-top:8px;display:flex;gap:6px"><button class="btn s p" data-fire="${esc(s.id)}"${dis()}>Реализовать сейчас</button><button class="btn s" data-edit="spells:${esc(s.id)}">Изменить</button></div></div>`).join('')}</div>`:'')+(live.length?`<div class="candles">${cands}</div>`:`<div class="empty" style="margin-bottom:20px">Сейчас ни одно заклинание не действует.</div>`)+
+  `<h3 style="font-size:22px;margin:0 0 6px">Журнал</h3>`+(all.length?`<table class="stack"><thead><tr><th>Заклинание</th><th>Кто</th><th>На кого</th><th>Когда</th><th>Длит.</th><th>Состояние</th><th></th></tr></thead><tbody>${all.map(s=>{const st=spellState(s);return `<tr><td><span class="cat">${esc(s.cat||'')}</span><br>${esc(s.name)}${s.place?`<div class="muted">подложен: ${esc(s.place)}</div>`:''}${whoBy(s)}</td><td>${who(s.caster)}</td><td>${who(s.target)}</td><td class="num">${hm(s.start)}</td><td class="num">${durTxt(s.dur)}</td><td class="t-${st.k}">${esc(st.t)}</td><td><button class="btn s" data-edit="spells:${esc(s.id)}">Изменить</button></td></tr>`}).join('')}</tbody></table>`:'<div class="empty">Журнал пуст.</div>');
+},
+potions(){
+  const br=filt([...S.brews].sort((a,b)=>b.at-a.at),[b=>pname(b.potion),b=>cname(b.brewer)]);
+  const dr=filt([...S.drinks].sort((a,b)=>b.at-a.at),[d=>pname(d.potion),d=>pname(d.potion2),d=>cname(d.drinker),d=>d.effect]);
+  const brewers={};S.brews.forEach(b=>brewers[b.brewer]=(brewers[b.brewer]||0)+(+b.qty||0));
+  const top=Object.entries(brewers).sort((a,b)=>b[1]-a[1]);const mx=top[0]?.[1]||1;
+  const stock={};PO.forEach(p=>stock[p.n]=0);S.brews.forEach(b=>stock[b.potion]=(stock[b.potion]||0)+(+b.qty||0));S.drinks.forEach(d=>{stock[d.potion]=(stock[d.potion]||0)-1;if(d.potion2)stock[d.potion2]=(stock[d.potion2]||0)-1});
+  return bar('Зелья',[['+ Сварено','brews'],['+ Выпито','drinks']])+`
+  <div class="grid2" style="margin-bottom:18px"><div class="card"><h3>Кто сколько сварил</h3>${top.length?`<div class="rank">${top.map(([id,n])=>`<div><span>${who(id)}</span><b class="num">${n}</b><span class="b" style="width:${n/mx*100}%"></span></div>`).join('')}</div>`:'<p class="muted">Пока никто ничего не сварил.</p>'}</div>
+  <div class="card"><h3>Остаток по зельям</h3><table><tbody>${PO.map(p=>`<tr><td style="display:flex;gap:8px;align-items:center"><img src="img/myst${p.n}.jpg" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:50%;flex:none" loading="lazy"><span>${esc(pname(p.n))}<div class="muted" style="font-size:12px">${esc(p.color)}</div></span></td><td class="num ${stock[p.n]<0?'t-end':''}">${stock[p.n]}</td></tr>`).join('')}</tbody></table><p class="muted" style="font-size:12.5px;margin:8px 0 0">Сварено минус выпито.</p></div></div>
+  <div class="grid2"><div><h3 style="font-size:22px;margin-bottom:6px">Варка</h3>${br.length?`<table class="stack"><thead><tr><th>Зелье</th><th>Зельевар</th><th class="num">Шт.</th><th>Когда</th><th></th></tr></thead><tbody>${br.map(b=>`<tr><td>${esc(pname(b.potion))}${b.note?`<div class="muted">${esc(b.note)}</div>`:''}${whoBy(b)}</td><td>${who(b.brewer)}</td><td class="num">${esc(b.qty)}</td><td class="num">${hm(b.at)}</td><td><button class="btn s" data-edit="brews:${esc(b.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Варок нет.</div>'}</div>
+  <div><h3 style="font-size:22px;margin-bottom:6px">Кто что выпил</h3>${dr.length?`<table class="stack"><thead><tr><th>Кто</th><th>Зелье</th><th>Эффект</th><th>Когда</th><th></th></tr></thead><tbody>${dr.map(d=>`<tr><td>${who(d.drinker)}</td><td>${esc(pname(d.potion))}${d.potion2?` <b>+</b> ${esc(pname(d.potion2))}`:''}</td><td>${esc(d.effect)}${whoBy(d)}</td><td class="num">${hm(d.at)}</td><td><button class="btn s" data-edit="drinks:${esc(d.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Никто ничего не выпил.</div>'}</div></div>`;
+},
+combos(){
+  const cell=(i,j)=>{if(i===j)return'<td class="muted">—</td>';const c=comboOf(i,j);return `<td>${c?`<button class="who" data-edit="combos:${esc(c.id)}">${esc(c.result)}</button>`:`<button class="btn s" data-newcombo="${i}-${j}"${dis()}>+ результат</button>`}</td>`};
+  const extra=filt(S.combos.filter(c=>!(POB[c.a]&&POB[c.b])),[c=>c.a,c=>c.b,c=>c.result]);
+  return bar('Сочетания зелий',[['+ Сочетание','combos']])+`<p class="muted" style="margin-top:-6px">Два зелья за раз — только при мастере; мастер выдаёт чип с эффектом и тайм-стопом. Нажмите на результат, чтобы исправить; пустая клетка — добавить.</p>
+  <div class="mx card"><table><thead><tr><th></th>${PO.map(p=>`<th>${p.n} ${esc(p.name.replace(' зелье',''))}</th>`).join('')}</tr></thead><tbody>${PO.map(a=>`<tr><th>${a.n} ${esc(a.name.replace(' зелье',''))}</th>${PO.map(b=>cell(a.n,b.n)).join('')}</tr>`).join('')}</tbody></table></div>
+  ${extra.length?`<h3 style="font-size:22px;margin:16px 0 6px">Другие сочетания</h3><table class="stack"><tbody>${extra.map(c=>`<tr><td>${esc(c.a)} + ${esc(c.b)}</td><td>${esc(c.result)}</td><td><button class="btn s" data-edit="combos:${esc(c.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:''}`;
+},
+artifacts(){
+  const all=filt([...S.artifacts].sort((a,b)=>b.at-a.at),[a=>a.result,a=>cname(a.maker),a=>cname(a.bearer),a=>RUNES[a.rune],a=>BEADS[a.bead]]);
+  const st=a=>{if(a.ended)return['t-off','снят в '+hm(a.ended)];if(!a.dur)return['t-ok','действует'];const l=a.at+a.dur*60000-Date.now();if(l<=0)return['t-end','истёк'];const m=Math.ceil(l/60000);return[m<=10?'t-warn':'t-ok',(m>=60?Math.floor(m/60)+' ч '+(m%60)+' мин':m+' мин')]};
+  return bar('Артефакты и руны',[['+ Создан артефакт','artifacts']])+`<p class="muted" style="margin-top:-6px">Руна задаёт вектор, две бусины одного цвета — характеристику, растение — длительность. Создавать артефакты можно не чаще раза в час.</p>`+
+  (all.length?`<table class="stack"><thead><tr><th>Артефакт</th><th>Сделал</th><th>У кого</th><th>Руна · бусины · растение</th><th>Создан</th><th>Осталось</th><th></th></tr></thead><tbody>${all.map(a=>{const[c,t]=st(a);return `<tr><td>${esc(a.result)}${whoBy(a)}</td><td>${who(a.maker)}</td><td>${who(a.bearer)}</td><td class="muted">${esc(RUNES[a.rune]||'')} · ${esc((BEADS[a.bead]||'').split(' — ')[0])} · ${esc(a.plant||'')}</td><td class="num">${hm(a.at)}</td><td class="${c}">${esc(t)}</td><td><button class="btn s" data-edit="artifacts:${esc(a.id)}">Изменить</button></td></tr>`}).join('')}</tbody></table>`:'<div class="empty">Артефактов ещё не создавали.</div>')+
+  `<h3 style="font-size:22px;margin:20px 0 6px">Таблица руны и бусин</h3><div class="mx card"><table><thead><tr><th></th>${RUNES.map(r=>`<th>${esc(r)}</th>`).join('')}</tr></thead><tbody>${BEADS.map((b,i)=>`<tr><th>${esc(b)}${BEADNOTE[i]?`<div class="muted" style="font-weight:400">${esc(BEADNOTE[i])}</div>`:''}</th>${ART[i].map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`).join('')}<tr><th>Прозрачный (хрусталь)</th><td colspan="5" class="muted">Может заменить вторую бусину любого цвета</td></tr></tbody></table></div>
+  <p class="muted" style="font-size:13px">Растения: ${PLANTS.map(([p,m])=>esc(p)+' — '+m/60+' ч').join(' · ')}</p>`;
+},
+imprints(){
+  const cs=filt(sortChars(),[c=>c.name,c=>c.fam,c=>c.cons,c=>c.rune,c=>c.house]);
+  const fams={};S.chars.forEach(c=>String(c.fam||'').split('/').map(x=>x.trim()).filter(x=>x&&x!=='-').forEach(f=>(fams[f]??=[]).push(c)));
+  const kn=filt([...S.knows].sort((a,b)=>b.at-a.at),[k=>cname(k.viewer),k=>cname(k.target),k=>k.part,k=>k.how]),oa=filt([...S.oaths].sort((a,b)=>b.at-a.at),[o=>cname(o.who),o=>cname(o.to),o=>o.text]);
+  const extra=`<div class="grid2" style="margin-top:20px"><div><div class="bar"><h3 style="font-size:22px;margin-right:auto">Кто чей отпечаток знает</h3><button class="btn p s" data-add="knows"${dis()}>+ Узнал</button></div>${kn.length?`<table class="stack"><thead><tr><th>Кто</th><th>Чей</th><th>Что</th><th>Как</th><th></th></tr></thead><tbody>${kn.map(k=>`<tr><td>${who(k.viewer)}</td><td>${who(k.target)}</td><td>${esc(k.part)}</td><td>${esc(k.how)}<div class="muted">${hm(k.at)}</div>${whoBy(k)}</td><td><button class="btn s" data-edit="knows:${esc(k.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Пока никто ничей отпечаток не узнал.</div>'}</div>
+  <div><div class="bar"><h3 style="font-size:22px;margin-right:auto">Клятвы на отпечатке</h3><button class="btn p s" data-add="oaths"${dis()}>+ Клятва</button></div>${oa.length?`<table class="stack"><thead><tr><th>Кто</th><th>Кому</th><th>Клятва</th><th>Статус</th><th></th></tr></thead><tbody>${oa.map(o=>`<tr><td>${who(o.who)}</td><td>${o.to?who(o.to):'<span class="muted">—</span>'}</td><td>${esc(o.text)}<div class="muted">${hm(o.at)}</div>${whoBy(o)}</td><td class="${o.status==='нарушена'?'t-end':o.status==='исполнена'?'t-off':'t-ok'}">${esc(o.status||'действует')}</td><td><button class="btn s" data-edit="oaths:${esc(o.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Клятв нет.</div>'}</div></div>`;
+  return bar('Отпечатки и фамильяры')+`<div class="card" style="margin-bottom:18px"><h3>Фамильяры по видам</h3><div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(fams).sort((a,b)=>b[1].length-a[1].length).map(([f,l])=>`<button class="btn s" data-qset="${esc(f)}">${esc(f)} · ${l.length}</button>`).join('')||'<span class="muted">Нет данных.</span>'}</div></div>`+
+  `<table class="stack"><thead><tr><th>Персонаж</th><th>Род</th><th>Фамильяр</th><th>Созвездие</th><th>Руна</th><th>Фамильяр сейчас</th><th></th></tr></thead><tbody>${cs.map(c=>`<tr><td>${who(c.id)}${String(c.fam||'').includes('/')?' <span class="tag">двоедушец</span>':''}</td><td class="muted">${esc(c.house)}</td><td>${esc(c.fam||'—')}</td><td>${esc(c.cons||'—')}</td><td>${esc(c.rune||'—')}</td><td class="${c.famState&&c.famState!=='рядом'?'t-warn':''}">${esc(c.famState||'рядом')}</td><td><button class="btn s" data-edit="chars:${esc(c.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`+extra;
+},
+players(){
+  const cs=filt(sortChars(),[c=>c.name,c=>c.player,c=>c.house,c=>c.talents,c=>c.notes]);
+  return bar('Игроки',[['+ Персонаж','chars']])+(cs.length?`<table class="stack"><thead><tr><th>Персонаж</th><th>Игрок</th><th>Род</th><th class="num">Круг</th><th>Таланты</th><th>Статус</th><th></th></tr></thead><tbody>${cs.map(c=>`<tr><td>${who(c.id)}</td><td>${esc(c.player)}</td><td class="muted">${esc(c.house)}</td><td class="num">${esc(c.level)}</td><td>${esc(c.talents)}</td><td class="${c.status&&c.status!=='в игре'?'t-warn':'t-ok'}">${esc(c.status||'в игре')}</td><td><button class="btn s" data-edit="chars:${esc(c.id)}">Изменить</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Персонажей пока нет.</div>');
+}};
+const cur=()=>{const h=location.hash.slice(1);return V[h]?h:'grid'};
+function render(){
+  kpis();const h=cur();
+  document.querySelectorAll('#tabs a').forEach(a=>a.setAttribute('aria-current',a.getAttribute('href')==='#'+h?'page':'false'));
+  const ae=document.activeElement,wasQ=ae&&ae.id==='q',pos=wasQ?ae.selectionStart:0;
+  $('#view').innerHTML=V[h]();
+  if(wasQ){const q=$('#q');q.focus();q.setSelectionRange(pos,pos)}
+}
+
+/* ---------- forms ---------- */
+const nowLocal=t=>{const d=new Date(t||Date.now());d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)};
+const fromLocal=v=>v?new Date(v).getTime():Date.now();
+const spellSel=v=>{const cats=[...new Set(SP.map(s=>s.cat))];return `<select class="in" name="name" required><option value="">— выберите —</option>${cats.map(c=>`<optgroup label="${esc(c)}">${SP.filter(s=>s.cat===c).map(s=>`<option${s.name===v?' selected':''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select>`};
+const F={
+spells:{t:'Заклинание',f:s=>`<label>Заклинание (по списку «Заклятия для регов»)${spellSel(s.name)}</label><div class="hint" id="sphint">Выберите заклинание — подставятся эффект, длительность и контрзаклятие.</div><div class="two"><label>Кто наложил${charSelect('caster',s.caster,true,'неизвестно / не персонаж')}</label><label>На кого${charSelect('target',s.target,true,'не на персонажа')}</label></div><div class="warn" id="spwarn"></div><div class="two"><label>Наложено<input class="in" type="datetime-local" name="start" value="${nowLocal(s.start)}"></label><label>Длительность, мин (−1 разовое, 0 до снятия)<input class="in" type="number" min="-1" name="dur" value="${esc(s.dur??'')}"></label></div><label id="placel">Куда подложен мешочек (комната, дом)<input class="in" name="place" value="${esc(s.place)}"></label><label id="defl"><span><input type="checkbox" name="deferred"${s.deferred?' checked':''}> ⚜ Отложено — сработает, когда кастующий реализует</span></label><label>Эффект и заметки<textarea class="in" name="effect">${esc(s.effect)}</textarea></label>${s.id?`<label><span><input type="checkbox" name="ended"${s.ended?' checked':''}> Снято</span></label>`:''}`,
+  init(form){const E=form.elements,sel=E.name,h=form.querySelector('#sphint'),w=form.querySelector('#spwarn');const up=fill=>{const c=SPB[sel.value];form.querySelector('#placel').style.display=c&&c.cat==='Ведьмины мешочки'?'':'none';form.querySelector('#defl').style.display=c&&c.def?'':'none';if(c){h.innerHTML=`<b>${esc(c.cat)}${c.lvl?' · сложность '+c.lvl:''}</b> — ${esc(c.eff)}. Длительность: ${durTxt(c.dur)}.${c.counter?' Контрзаклятие: '+esc(c.counter)+'.':''}${COUNTERS[c.name]?' Снимает: '+esc(COUNTERS[c.name])+' — при сохранении оно будет снято с цели.':''}${c.def?' ⚜ можно отложить.':''}${CHK[c.name]?'<br>Проверка — итог: '+esc(CHK[c.name][3]):''}`;if(fill){if(c.dur!=null)E.dur.value=c.dur;if(!E.effect.value)E.effect.value=c.eff}}const ws=spellWarn(sel.value,E.caster.value,E.target.value);w.innerHTML=ws.map(x=>'⚠ '+esc(x)).join('<br>');w.style.display=ws.length?'':'none'};sel.onchange=()=>up(true);E.caster.onchange=E.target.onchange=()=>up(false);up(false)},
+  g:(fd,o)=>{const c=SPB[fd.get('name')]||{};const d=fd.get('dur');const r={name:fd.get('name'),cat:c.cat||'',caster:fd.get('caster'),target:fd.get('target'),start:fromLocal(fd.get('start')),dur:d===''?(c.dur??0):+d,effect:fd.get('effect').trim(),place:(fd.get('place')||'').trim(),deferred:!!fd.get('deferred'),ended:fd.get('ended')?(o.ended||Date.now()):null};if(!o.id&&r.caster&&activeOn(r.caster,'Заклинание неудачи')){r.failed=true;r.ended=Date.now();r.effect='НЕ СРАБОТАЛО: на кастующем Заклинание неудачи. '+r.effect}return r},
+  after(d,o){if(d.failed){activeOn(d.caster,'Заклинание неудачи').forEach(s=>save('spells',{...s,ended:Date.now(),effect:(s.effect?s.effect+' · ':'')+'сработало на «'+d.name+'»'}));return}const victim=COUNTERS[d.name];if(!victim||!d.target)return;S.spells.filter(s=>s.name===victim&&s.target===d.target&&!s.ended).forEach(s=>save('spells',{...s,ended:Date.now(),effect:(s.effect?s.effect+' · ':'')+'снято: '+d.name+(d.caster?' ('+cname(d.caster)+')':'')}))}},
+brews:{t:'Варка зелья',f:b=>`<label>Зелье${potSelect('potion',b.potion)}</label><div class="hint" id="brhint" style="overflow:hidden"></div><div class="warn" id="brwarn"></div><div class="two"><label>Зельевар${charSelect('brewer',b.brewer)}</label><label>Сколько штук<input class="in" type="number" min="1" name="qty" value="${esc(b.qty??1)}"></label></div><label>Когда<input class="in" type="datetime-local" name="at" value="${nowLocal(b.at)}"></label><label>Заметка<textarea class="in" name="note">${esc(b.note)}</textarea></label>`,
+  init(form){const E=form.elements;const h=form.querySelector('#brhint');const up=()=>{const n=+E.potion.value,r=PREC[n];const c=byId(E.brewer.value),bw=form.querySelector('#brwarn');const ws=c&&!/зельевар/i.test(c.talents||'')?['Персонаж не зельевар.']:[];bw.innerHTML=ws.map(x=>'⚠ '+esc(x)).join('<br>');bw.style.display=ws.length?'':'none';h.innerHTML=r?`<img src="img/myst${n}.jpg" alt="" style="width:72px;height:72px;object-fit:cover;float:right;border-radius:8px;margin-left:8px">Результат: <b>${esc(r[3])}</b>. ${esc(r[4])}. Ингредиенты: ${esc(r[0])}`:''};E.potion.onchange=E.brewer.onchange=up;up()},
+  g:fd=>({potion:+fd.get('potion'),brewer:fd.get('brewer'),qty:+fd.get('qty')||1,at:fromLocal(fd.get('at')),note:fd.get('note').trim()})},
+drinks:{t:'Выпитое зелье',f:d=>`<label>Кто выпил${charSelect('drinker',d.drinker)}</label><div class="two"><label>Зелье${potSelect('potion',d.potion)}</label><label>Второе зелье (сочетание)${potSelect('potion2',d.potion2,'— нет —')}</label></div><div class="hint" id="pohint"></div><div class="warn" id="powarn"></div><div class="two"><label>Когда<input class="in" type="datetime-local" name="at" value="${nowLocal(d.at)}"></label><label>Действует, мин (0 — без таймера)<input class="in" type="number" min="0" name="dur" value="${esc(d.dur??'')}"></label></div><label>Эффект (подставляется сам, можно поправить)<textarea class="in" name="effect">${esc(d.effect)}</textarea></label>`,
+  init(form){const E=form.elements;const h=form.querySelector('#pohint');const up=fill=>{const wn=[],dk=E.drinker.value;if(activeOn(dk,'Заклинание интоксикации').length)wn.push('На персонаже Заклинание интоксикации — он не может пить зелья.');if(liveDrinks(dk).some(d=>/Невосприимчивость к зельям/.test(d.effect)))wn.push('Невосприимчивость к зельям — зелья сейчас не действуют.');if(S.drinks.some(d=>d.drinker===dk&&/негативные эффекты выпитых зелий/.test(d.effect)&&Date.now()-d.at<12*3600000))wn.push('12 часов на него не работают негативные эффекты зелий.');if(+E.potion2.value)wn.push('Два зелья за раз — только при мастере; выдайте чип с эффектом и тайм-стопом.');const pw=form.querySelector('#powarn');pw.innerHTML=wn.map(x=>'⚠ '+esc(x)).join('<br>');pw.style.display=wn.length?'':'none';const a=+E.potion.value,b=+E.potion2.value;let t;if(b&&a===b)t='Одно и то же зелье дважды — в таблице сочетаний нет.';else if(b){const c=comboOf(a,b);t=c?'Сочетание: '+c.result:'Этого сочетания нет в таблице — впишите результат, и добавьте его во вкладке «Сочетания зелий».'}else t=POB[a]?.eff||'';h.textContent=t;if(fill){E.effect.value=t;E.dur.value=b?parseDur(t):(POB[a]?.dur||0)}};E.potion.onchange=E.potion2.onchange=()=>up(true);E.drinker.onchange=()=>up(false);up(!E.effect.value)},
+  g:fd=>{const e=fd.get('effect').trim(),d=fd.get('dur');return{drinker:fd.get('drinker'),potion:+fd.get('potion'),potion2:+fd.get('potion2')||null,at:fromLocal(fd.get('at')),dur:d===''?parseDur(e):+d,effect:e}},
+  after(d){const c=byId(d.drinker);if(!c)return;if(FATIGUE.test(d.effect)&&!c.fatigue)save('chars',{...c,fatigue:true,fatigueAt:d.at});else if(VIGOR.test(d.effect)&&c.fatigue)save('chars',{...c,fatigue:false})}},
+combos:{t:'Сочетание зелий',f:c=>`<div class="two"><label>Зелье${potSelect('a',c.a)}</label><label>Второе зелье${potSelect('b',c.b)}</label></div><label>Результат<textarea class="in" name="result" required>${esc(c.result)}</textarea></label>`,
+  g:fd=>{const a=+fd.get('a'),b=+fd.get('b');return{a:Math.min(a,b),b:Math.max(a,b),result:fd.get('result').trim()}}},
+artifacts:{t:'Артефакт',f:a=>`<div class="two"><label>Руна<select class="in" name="rune">${RUNES.map((r,i)=>`<option value="${i}"${+a.rune===i?' selected':''}>${esc(r)}</option>`).join('')}</select></label><label>Бусины<select class="in" name="bead">${BEADS.map((b,i)=>`<option value="${i}"${+a.bead===i?' selected':''}>${esc(b)}</option>`).join('')}</select></label></div><label>Растение<select class="in" name="plant">${PLANTS.map(([p,m])=>`<option${p===a.plant?' selected':''}>${esc(p)}</option>`).join('')}</select></label><div class="hint" id="arhint"></div><div class="warn" id="arwarn"></div><div class="two"><label>Сделал${charSelect('maker',a.maker)}</label><label>У кого${charSelect('bearer',a.bearer,true,'ещё не передан')}</label></div><label>Создан<input class="in" type="datetime-local" name="at" value="${nowLocal(a.at)}"></label>${a.id?`<label><span><input type="checkbox" name="ended"${a.ended?' checked':''}> Снят / использован</span></label>`:''}`,
+  init(form){const E=form.elements;const h=form.querySelector('#arhint');const up=()=>{const r=+E.rune.value,b=+E.bead.value,p=PLANTS.find(x=>x[0]===E.plant.value);const mk=E.maker.value,c=byId(mk),wn=[];const last=S.artifacts.filter(x=>x.maker===mk&&x.id!==form.dataset.id).sort((x,y)=>y.at-x.at)[0];if(last&&Date.now()-last.at<3600000)wn.push('Этот персонаж делал артефакт '+Math.round((Date.now()-last.at)/60000)+' мин назад — можно не чаще раза в час.');if(c&&!/артефактолог/i.test(c.talents||'')){const av=S.drinks.some(d=>d.drinker===mk&&+d.potion===7&&!d.potion2&&Date.now()-d.at<12*3600000);wn.push(av?'Не артефактолог, но выпил Авантюриновое зелье — можно сделать один артефакт.':'Персонаж не артефактолог.')}const aw=form.querySelector('#arwarn');aw.innerHTML=wn.map(x=>'⚠ '+esc(x)).join('<br>');aw.style.display=wn.length?'':'none';h.textContent=ART[b][r]+' · действует '+(p[1]/60)+' ч'+(p[1]===720&&BEADNOTE[b]?' · '+BEADNOTE[b]:'')};E.rune.onchange=E.bead.onchange=E.plant.onchange=E.maker.onchange=up;up()},
+  g:(fd,o)=>{const r=+fd.get('rune'),b=+fd.get('bead'),p=PLANTS.find(x=>x[0]===fd.get('plant'));return{rune:r,bead:b,plant:p[0],dur:p[1],result:ART[b][r],maker:fd.get('maker'),bearer:fd.get('bearer'),at:fromLocal(fd.get('at')),ended:fd.get('ended')?(o.ended||Date.now()):null}}},
+knows:{t:'Узнал отпечаток',f:k=>`<div class="two"><label>Кто узнал${charSelect('viewer',k.viewer)}</label><label>Чей отпечаток${charSelect('target',k.target)}</label></div><div class="two"><label>Что узнал<select class="in" name="part">${['фамильяр','созвездие','руна','весь отпечаток','фрагмент'].map(x=>`<option${x===k.part?' selected':''}>${x}</option>`).join('')}</select></label><label>Как<select class="in" name="how">${['Знак силы','Несмываемый след','Показал сам','Взаимная искренность','Дух Познания','Другое'].map(x=>`<option${x===k.how?' selected':''}>${x}</option>`).join('')}</select></label></div><div class="hint" id="knhint"></div><label>Когда<input class="in" type="datetime-local" name="at" value="${nowLocal(k.at)}"></label>`,
+  init(form){const E=form.elements,h=form.querySelector('#knhint');const up=()=>{const t=byId(E.target.value),pr=protections(E.target.value).filter(([,b])=>b.includes('Несмываемый след'));h.innerHTML=t?`Отпечаток: фамильяр <b>${esc(t.fam||'—')}</b>, созвездие <b>${esc(t.cons||'—')}</b>, руна <b>${esc(t.rune||'—')}</b>${pr.length?'<br>⚠ Отпечаток скрыт: '+esc(pr.map(x=>x[0]).join(', ')):''}`:''};E.target.onchange=up;up()},
+  g:fd=>({viewer:fd.get('viewer'),target:fd.get('target'),part:fd.get('part'),how:fd.get('how'),at:fromLocal(fd.get('at'))})},
+oaths:{t:'Клятва на отпечатке',f:o=>`<div class="two"><label>Кто клянётся${charSelect('who',o.who)}</label><label>Кому${charSelect('to',o.to,true,'— никому / Ковену —')}</label></div><label>Текст клятвы<textarea class="in" name="text" required>${esc(o.text)}</textarea></label><div class="two"><label>Когда<input class="in" type="datetime-local" name="at" value="${nowLocal(o.at)}"></label><label>Статус<select class="in" name="status">${['действует','исполнена','нарушена'].map(x=>`<option${x===(o.status||'действует')?' selected':''}>${x}</option>`).join('')}</select></label></div>`,
+  g:fd=>({who:fd.get('who'),to:fd.get('to'),text:fd.get('text').trim(),at:fromLocal(fd.get('at')),status:fd.get('status')})},
+chars:{t:'Персонаж',f:c=>`<label>Имя персонажа<input class="in" name="name" required value="${esc(c.name)}"></label><div class="two"><label>Игрок<input class="in" name="player" value="${esc(c.player)}"></label><label>Род<select class="in" name="house">${HOUSES.map(h=>`<option${h===c.house?' selected':''}>${h}</option>`).join('')}</select></label></div><div class="two"><label>Круг познания<input class="in" type="number" min="0" max="5" name="level" value="${esc(c.level)}"></label><label>Статус<select class="in" name="status">${['в игре','ранен','без магии','мёртв','вне игры'].map(x=>`<option${x===(c.status||'в игре')?' selected':''}>${x}</option>`).join('')}</select></label></div><label>Таланты<input class="in" name="talents" value="${esc(c.talents)}"></label><div class="two"><label>Фамильяр (двоедушцу — через /)<input class="in" name="fam" value="${esc(c.fam)}"></label><label>Созвездие<input class="in" name="cons" value="${esc(c.cons)}"></label></div><div class="two"><label>Руна отпечатка<input class="in" name="rune" value="${esc(c.rune)}"></label><label>Фамильяр сейчас<select class="in" name="famState">${['рядом','отозван','ранен','похищен','утерян'].map(x=>`<option${x===(c.famState||'рядом')?' selected':''}>${x}</option>`).join('')}</select></label></div><label><span><input type="checkbox" name="fatigue"${c.fatigue?' checked':''}> Магическая усталость</span></label><label>Заметки мастеров<textarea class="in" name="notes">${esc(c.notes)}</textarea></label>`,
+  g:fd=>({name:fd.get('name').trim(),player:fd.get('player').trim(),house:fd.get('house'),level:fd.get('level'),status:fd.get('status'),talents:fd.get('talents').trim(),fam:fd.get('fam').trim(),cons:fd.get('cons').trim(),rune:fd.get('rune').trim(),famState:fd.get('famState'),fatigue:!!fd.get('fatigue'),notes:fd.get('notes').trim()})}
+};
+const dlg=$('#dlg');
+function close(){dlg.classList.remove('on');dlg.innerHTML=''}
+function openForm(col,id,preset){
+  const o=id?(S[col].find(x=>x.id===id)||{}):(preset||{});const f=F[col];
+  dlg.innerHTML=`<form><h2>${f.t}</h2>${f.f(o)}<div class="acts">${id?`<button type="button" class="btn" data-del style="margin-right:auto">Удалить</button>`:''}<button type="button" class="btn" data-close>Отмена</button><button class="btn p"${dis()}>Сохранить</button></div></form>`;
+  dlg.classList.add('on');const form=dlg.querySelector('form');form.dataset.id=id||'';f.init?.(form);
+  form.onsubmit=e=>{e.preventDefault();const data=f.g(new FormData(form),o);if(col==='chars'&&id)Object.assign(data,{fatigueAt:o.fatigueAt??null});if(id)data.id=id;save(col,data);f.after?.(data,o);close()};
+  const d=dlg.querySelector('[data-del]');if(d)d.onclick=()=>{if(d.dataset.sure){del(col,id);close()}else{d.dataset.sure=1;d.textContent='Точно удалить?';d.style.borderColor='var(--red)'}};
+}
+function dossier(id){
+  const c=byId(id);if(!c)return;
+  const on=S.spells.filter(s=>s.target===id&&spellState(s).live),by=S.spells.filter(s=>s.caster===id).slice(0,12);
+  const br=S.brews.filter(b=>b.brewer===id),dr=S.drinks.filter(d=>d.drinker===id),ar=S.artifacts.filter(a=>a.bearer===id||a.maker===id);
+  const li=(arr,fn)=>arr.length?`<ul>${arr.map(fn).join('')}</ul>`:'<span class="muted">—</span>';
+  dlg.innerHTML=`<div class="sheet dossier"><h2>${esc(c.name)}</h2><p class="muted" style="margin:0">${esc(c.house)} · игрок ${esc(c.player||'—')} · круг ${esc(c.level||'—')} · ${esc(c.status||'в игре')}</p><dl><dt>Усталость</dt><dd>${c.fatigue?'<b class="t-end">магическая усталость</b>':'нет'}</dd><dt>Фамильяр</dt><dd>${esc(c.fam||'—')} (${esc(c.famState||'рядом')})</dd><dt>Созвездие</dt><dd>${esc(c.cons||'—')}</dd><dt>Руна</dt><dd>${esc(c.rune||'—')}</dd><dt>Таланты</dt><dd>${esc(c.talents||'—')}</dd><dt>Действует на нём</dt><dd>${li(on,s=>`<li>${esc(s.name)} от ${esc(cname(s.caster))} — <span class="t-${spellState(s).k}">${esc(spellState(s).t)}</span></li>`)}</dd><dt>Накладывал</dt><dd>${li(by,s=>`<li>${esc(s.name)} на ${esc(cname(s.target))}, ${hm(s.start)}</li>`)}</dd><dt>Сварил</dt><dd>${li(br,b=>`<li>${esc(pname(b.potion))} × ${esc(b.qty)}, ${hm(b.at)}</li>`)}</dd><dt>Выпил</dt><dd>${li(dr,d=>`<li>${esc(pname(d.potion))}${d.potion2?' + '+esc(pname(d.potion2)):''}, ${hm(d.at)}${d.effect?' — '+esc(d.effect):''}</li>`)}</dd><dt>Артефакты</dt><dd>${li(ar,a=>`<li>${esc(a.result.split(' — ')[0])}${a.maker===id?' (сделал)':''}</li>`)}</dd><dt>Защиты</dt><dd>${li(protections(id),([s,b])=>`<li>${esc(s)} — от ${esc(b.join(', '))}</li>`)}</dd><dt>Отложенные</dt><dd>${li(S.spells.filter(s=>s.caster===id&&s.deferred&&!s.ended),s=>`<li>${esc(s.name)}</li>`)}</dd><dt>Знает отпечатки</dt><dd>${li(S.knows.filter(k=>k.viewer===id),k=>`<li>${esc(cname(k.target))}: ${esc(k.part)} (${esc(k.how)})</li>`)}</dd><dt>Его отпечаток знают</dt><dd>${li(S.knows.filter(k=>k.target===id),k=>`<li>${esc(cname(k.viewer))}: ${esc(k.part)} (${esc(k.how)})</li>`)}</dd><dt>Клятвы</dt><dd>${li(S.oaths.filter(o=>o.who===id||o.to===id),o=>`<li>${esc(cname(o.who))}${o.to?' → '+esc(cname(o.to)):''}: ${esc(o.text)} — ${esc(o.status||'действует')}</li>`)}</dd><dt>Заметки</dt><dd>${esc(c.notes||'—')}</dd></dl><div class="acts"><button class="btn" data-edit="chars:${esc(id)}">Изменить</button><button class="btn p" data-close>Закрыть</button></div></div>`;
+  dlg.classList.add('on');
+}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button,[data-close]');if(!t){if(e.target===dlg)close();return}
+  if(t.dataset.close!==undefined)return close();
+  if(t.dataset.add)return openForm(t.dataset.add);
+  if(t.dataset.edit){const[c,i]=t.dataset.edit.split(':');return openForm(c,i)}
+  if(t.dataset.newcombo){const[a,b]=t.dataset.newcombo.split('-');return openForm('combos',null,{a:+a,b:+b})}
+  if(t.dataset.who)return dossier(t.dataset.who);
+  if(t.dataset.end){const s=S.spells.find(x=>x.id===t.dataset.end);if(s)save('spells',{...s,ended:Date.now()});return}
+  if(t.dataset.fire){const s=S.spells.find(x=>x.id===t.dataset.fire);if(s)save('spells',{...s,deferred:false,start:Date.now()});return}
+  if(t.dataset.only!==undefined){S.onlyFx=!S.onlyFx;render();return}
+  if(t.dataset.qset!==undefined){S.q[cur()]=t.dataset.qset;render()}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dlg.classList.contains('on'))close()});
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q[cur()]=e.target.value;render()}});
+addEventListener('hashchange',render);
+setInterval(()=>{if(!dlg.classList.contains('on')&&document.activeElement?.id!=='q')render();else kpis()},15000);
+
+/* ---------- connect (Firebase) ---------- */
+const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const master=()=>LS.get('grimoireMaster')||'';
+function askMaster(){dlg.innerHTML=`<form><h2>Кто вы?</h2><label>Ваше имя — будет видно, кто из мастеров внёс запись<input class="in" name="m" required value="${esc(master())}"></label><div class="acts"><button class="btn p">Сохранить</button></div></form>`;dlg.classList.add('on');const f=dlg.querySelector('form');f.elements.m.focus();f.onsubmit=e=>{e.preventDefault();LS.set('grimoireMaster',f.elements.m.value.trim());close();showMaster()}}
+function showMaster(){const el=$('#mst');if(el)el.textContent='Мастер: '+(master()||'не указан')}
+async function seed(){if(!S.db)return;sync('','Загружаю персонажей и сочетания…');try{const d=await (await fetch('seed.json')).json();const b=S.db.batch();Object.entries(d.chars).forEach(([id,v])=>b.set(S.db.collection('chars').doc(id),v));Object.entries(d.combos).forEach(([id,v])=>b.set(S.db.collection('combos').doc(id),v));await b.commit();sync('ok','Стартовые данные загружены')}catch(e){sync('bad','Не удалось загрузить стартовые данные');console.log(e)}}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-mst],[data-seed]');if(!t)return;if(t.dataset.mst!==undefined)askMaster();if(t.dataset.seed!==undefined)seed()});
+render();showMaster();
+(()=>{
+  const cfg=window.FIREBASE_CONFIG;
+  if(!cfg||!cfg.projectId||!window.firebase){sync('bad','Не настроено подключение к базе (config.js)');return}
+  firebase.initializeApp(cfg);const db=firebase.firestore();
+  db.enablePersistence({synchronizeTabs:true}).catch(()=>{});
+  S.db=db;
+  const timer=setTimeout(()=>{if(!Object.keys(S.loaded).length)sync('bad','База не отвечает — проверьте интернет')},10000);
+  for(const col of COLS){
+    db.collection(col).onSnapshot({includeMetadataChanges:true},snap=>{
+      clearTimeout(timer);S[col]=snap.docs.map(d=>({id:d.id,...d.data()}));S.loaded[col]=1;
+      const off=snap.metadata.fromCache,pend=snap.metadata.hasPendingWrites;
+      sync(off?'':'ok',off?'Нет связи — записи сохранятся и уйдут, когда появится интернет':pend?'Отправляю…':'Синхронизировано · все мастера видят изменения сразу');
+      const sb=$('#seedbtn');if(sb)sb.style.display=(col==='chars'&&!snap.docs.length&&!off)?'':(S.chars.length?'none':sb.style.display);
+      if(!dlg.classList.contains('on'))render();else kpis();
+    },err=>{sync('bad','Ошибка доступа к базе: проверьте правила Firestore');console.log(err)});
+  }
+  if(!master())askMaster();
+})();
+}
+</script>
+</body></html>
