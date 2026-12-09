@@ -1,7 +1,6 @@
-// Подключение к базе Firebase — заполняется один раз (Project settings → Your apps → Web app → Config)
+// Подключение к базе Firebase (проект grimoire-osada). Это публичный идентификатор веб-приложения, не пароль.
 window.FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  appId: ""
+  apiKey: "AIzaSyDibh4UzJQutB4PRkZOe99WkJWgCyGRHYQ",
+  authDomain: "grimoire-osada.firebaseapp.com",
+  projectId: "grimoire-osada"
 };
